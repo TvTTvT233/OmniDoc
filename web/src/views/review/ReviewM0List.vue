@@ -1,6 +1,6 @@
 <template>
   <main class="review-page">
-    <header class="review-header"><router-link to="/dashboard">← 返回工作台</router-link><span class="mode-badge">本地处理</span></header>
+    <header class="review-header"><router-link to="/dashboard">← 返回工作台</router-link><router-link to="/rule-impact">规则变更影响分析 →</router-link><span class="mode-badge">本地处理</span></header>
     <section class="review-hero"><p class="eyebrow">材料准备 · 提交前检查</p><h1>材料预审</h1><p>确认你的材料清单，检查材料是否齐全、文件名是否符合要求。</p></section>
     <div v-if="error" class="notice error" role="alert">{{ error.message }} <small>{{ error.code }}</small></div>
     <form class="panel create-form" @submit.prevent="create">

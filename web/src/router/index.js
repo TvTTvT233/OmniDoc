@@ -17,6 +17,7 @@ const routes = [
     { path: '/editor/:id', component: () => import('../views/editor/EditorView.vue') },
     { path: '/agent-workbench', component: () => import('../views/agent/AgentWorkbench.vue') },
     { path: '/review-m0', component: () => import('../views/review/ReviewM0List.vue') },
+    { path: '/rule-impact', component: () => import('../views/review/RuleImpact.vue') },
     { path: '/review-m0/:caseId', component: () => import('../views/review/ReviewM0Case.vue') }
 ]
 
