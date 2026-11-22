@@ -17,12 +17,12 @@ OLD = '截止日期：10月15日\n成绩单：须提交成绩单\n附件：须�
 NEW = '成绩单：需提供成绩单\n截止日期：10月10日\n推荐信：须提交推荐信\n范围：本科生\n说明：丙\n说明：丁'
 
 
-def notice(c, title):
-    source = c.upload('notice.txt', OLD.encode())
+def notice(c, title, old=OLD, new=NEW):
+    source = c.upload('notice.txt', old.encode())
     doc = c.api('POST', '/api/documents', {'title': title, 'fileId': source['fileId'], 'category': 'impact'})
-    assert doc['content'].strip() == OLD
+    assert doc['content'].strip() == old
     path = '/api/documents/' + doc['id']
-    c.api('PUT', path, {'expectedVersion': 1, 'contentFormat': 'PLAIN_TEXT', 'content': NEW, 'title': title})
+    c.api('PUT', path, {'expectedVersion': 1, 'contentFormat': 'PLAIN_TEXT', 'content': new, 'title': title})
     return doc['id'], source['fileId']
 
 
@@ -79,12 +79,48 @@ def browser_flow(c, doc, case, url):
         browser.close()
 
 
+def material_wording_flow(c):
+    before = '须提交成绩单\n须提交在读证明\n必须递交调研记录\n截止日期：10月15日'
+    after = '在读证明为必交材料\n调研记录为可选材料\n成绩单为必交材料\n截止日期：10月10日'
+    before += '\n须提供项目简报（2份）\n无需提交校外经历表\n仅住校生须提交住宿记录'
+    after += '\n项目简报为必交材料（3份）\n须提交校外经历表\n全体学生须提交住宿记录'
+    doc, _ = notice(c, '材料义务语义回归', before, after)
+    a = analyze(c, doc)
+    changes = a['preview']['changes']
+    actual = {(r['oldLine'],r['newLine'],r['kind']) for r in changes}
+    expected = {(1,3,'WORDING'),(2,1,'WORDING'),(3,2,'MATERIAL'),(4,4,'MATERIAL')}
+    expected.update((n,n,'MATERIAL') for n in (5,6,7))
+    assert actual == expected and len(changes)==len(expected), changes
+    expected_status = {}
+    for line, name in enumerate(['成绩单','在读证明','调研记录','截止日期','项目简报','校外经历表','住宿记录'], 1):
+        case = c.api('POST', CASES, {'title': name, 'processingMode':'LOCAL_ONLY'}, status=201)['caseId']
+        a = bind(c, a, case, [line], False)
+        expected_status[case] = 'RETAIN' if line <= 2 else 'REVIEW'
+    result = c.api('POST', API+'/'+a['id']+'/confirm',
+                   {'expectedRevision':a['revision'], 'changes':changes})['analysis']['confirmed']
+    assert {i['caseId']:i['status'] for i in result['impacts']} == expected_status
+    ambiguous_doc, _ = notice(c, '待核对材料', '须提交计划书', '计划书另行通知')
+    ambiguous = analyze(c, ambiguous_doc)
+    pending = ambiguous['preview']['changes']
+    assert pending and all(row['kind']=='UNCERTAIN' for row in pending)
+    result_code, _ = c.call('POST',API+'/'+ambiguous['id']+'/confirm',
+                            {'expectedRevision':ambiguous['revision'],'changes':pending},c.token)
+    assert result_code == 400
+    print('PASS material wording: 2 WORDING/RETAIN; 5 MATERIAL/REVIEW (optionality, deadline, count, negation, scope); unresolved requires adjudication')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--base', default='http://127.0.0.1:18080')
     parser.add_argument('--browser', action='store_true')
     parser.add_argument('--restart', action='store_true')
+    parser.add_argument('--material-wording', action='store_true', help='Run the material semantics HTTP regression alone')
     args = parser.parse_args()
+    semantic_user = Client(args.base)
+    semantic_user.register()
+    material_wording_flow(semantic_user)
+    if args.material_wording:
+        return
     c, stranger = Client(args.base), Client(args.base)
     c.register()
     stranger.register()

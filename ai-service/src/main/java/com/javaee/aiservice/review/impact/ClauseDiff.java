@@ -26,32 +26,43 @@ public final class ClauseDiff {
     private static String normalized(Line line) {
         return Normalizer.normalize(line.text(), Normalizer.Form.NFKC).strip().replaceAll("\\s+", " ");
     }
-    private static String topic(Line line) {
-        String text = normalized(line).replaceFirst("^\\s*(?:[0-9]+[、.)]|第[一二三四五六七八九十0-9]+条)\\s*", "");
-        int colon = text.indexOf(':');
-        if (colon > 0) return text.substring(0, colon).strip();
-        if (text.contains("截止")) return "截止";
-        for (String term : List.of("成绩单","推荐信","附件"))
-            if (text.contains(term)) return term;
-        return wording(new Line(0,text)).replaceAll("\\d+", "#");
+    private record Clause(Line line, String heading, String body, MaterialRequirement requirement) {
+        static Clause parse(Line line) {
+            String text = normalized(line).replaceFirst("^\\s*(?:[0-9]+[、.)]|第[一二三四五六七八九十0-9]+条)\\s*", "");
+            int colon = text.indexOf(':');
+            String heading = colon > 0 ? text.substring(0,colon).strip() : "";
+            String body = colon > 0 ? text.substring(colon+1).strip() : text;
+            return new Clause(line, heading, body, MaterialRequirement.parse(body));
+        }
+        String topic() {
+            if (requirement != null) return "material:" + requirement.object();
+            if (!heading.isEmpty()) return "heading:" + heading;
+            if (body.contains("截止")) return "deadline";
+            return "text:" + body.replaceAll("\\d+", "#");
+        }
+        boolean mightCorrespond(Clause other) {
+            if (!heading.isEmpty() && heading.equals(other.heading)) return true;
+            return mentionsObjectOf(other) || other.mentionsObjectOf(this);
+        }
+        private boolean mentionsObjectOf(Clause other) {
+            return other.requirement != null && body.contains(other.requirement.object());
+        }
     }
-    private static String wording(Line line) {
-        return normalized(line)
-                .replaceAll("必须|需要|须要|应当|应|需", "须")
-                .replaceAll("递交|提供|上交", "提交")
-                .replaceAll("请(?=提交)", "")
-                .replaceAll("[。；;]$", "");
-    }
-    private static Kind classify(Line before, Line after) {
-        String a = wording(before), b = wording(after);
-        if (a.equals(b)) return Kind.WORDING;
-        // Removing the common context leaves quantities, modal requirements or changed materials.
-        int start = 0, endA = a.length(), endB = b.length();
-        while (start < Math.min(endA,endB) && a.charAt(start) == b.charAt(start)) start++;
-        while (endA > start && endB > start && a.charAt(endA-1) == b.charAt(endB-1)) { endA--; endB--; }
-        String delta = a.substring(start,endA) + b.substring(start,endB);
-        if (delta.matches("(?s).*[0-9年月日份件须可免不必限仅].*")
-                || delta.matches("(?s).*(证明|附件|成绩单|推荐信|材料|盖章|签名).*")) return Kind.MATERIAL;
+    private static Kind classify(Clause before, Clause after) {
+        if (!before.heading.equals(after.heading)) return Kind.UNCERTAIN;
+        if (before.requirement != null && after.requirement != null) {
+            if (before.requirement.equals(after.requirement)) return Kind.WORDING;
+            var a = before.requirement;
+            var b = after.requirement;
+            if (a.force() != b.force() || !a.scope().equals(b.scope()) || !a.quantity().equals(b.quantity()))
+                return Kind.MATERIAL;
+            // Equal anchor and count alone do not prove that a moved modifier has the same scope.
+            return Kind.UNCERTAIN;
+        }
+        if (before.body.equals(after.body)) return Kind.WORDING;
+        if (before.body.matches(".*[0-9].*") && after.body.matches(".*[0-9].*")
+                && before.body.replaceAll("\\d+", "#").equals(after.body.replaceAll("\\d+", "#")))
+            return Kind.MATERIAL;
         return Kind.UNCERTAIN;
     }
     private static Map<String,List<Line>> group(List<Line> lines, Function<Line,String> key) {
@@ -68,8 +79,10 @@ public final class ClauseDiff {
                 fresh.remove(matches.get(0));
             }
         }
-        var left = group(old, ClauseDiff::topic);
-        var right = group(fresh, ClauseDiff::topic);
+        var left = old.stream().map(Clause::parse).collect(Collectors.groupingBy(Clause::topic, LinkedHashMap::new, Collectors.toList()));
+        var right = fresh.stream().map(Clause::parse).collect(Collectors.groupingBy(Clause::topic, LinkedHashMap::new, Collectors.toList()));
+        var onlyOld = left.entrySet().stream().filter(e -> !right.containsKey(e.getKey())).flatMap(e -> e.getValue().stream()).toList();
+        var onlyNew = right.entrySet().stream().filter(e -> !left.containsKey(e.getKey())).flatMap(e -> e.getValue().stream()).toList();
         Set<String> topics = new LinkedHashSet<>(left.keySet());
         topics.addAll(right.keySet());
         List<Change> result = new ArrayList<>();
@@ -80,10 +93,16 @@ public final class ClauseDiff {
                 var before = a.get(0);
                 var after = b.get(0);
                 Kind kind = classify(before, after);
-                result.add(new Change(before.number(), after.number(), kind));
+                result.add(new Change(before.line.number(), after.line.number(), kind));
             } else {
-                for (var line : a) result.add(new Change(line.number(), null, b.isEmpty() ? Kind.REMOVED : Kind.UNCERTAIN));
-                for (var line : b) result.add(new Change(null, line.number(), a.isEmpty() ? Kind.ADDED : Kind.UNCERTAIN));
+                for (var clause : a) {
+                    boolean unresolved = !b.isEmpty() || onlyNew.stream().anyMatch(clause::mightCorrespond);
+                    result.add(new Change(clause.line.number(), null, unresolved ? Kind.UNCERTAIN : Kind.REMOVED));
+                }
+                for (var clause : b) {
+                    boolean unresolved = !a.isEmpty() || onlyOld.stream().anyMatch(clause::mightCorrespond);
+                    result.add(new Change(null, clause.line.number(), unresolved ? Kind.UNCERTAIN : Kind.ADDED));
+                }
             }
         }
         return result;
