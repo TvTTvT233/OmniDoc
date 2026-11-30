@@ -180,6 +180,9 @@ public class AgentExecutionService {
     private AgentRunStore durableStore;
     private final ThreadLocal<AgentRecoveryScope> recoveryScope = new ThreadLocal<>();
 
+    @Autowired(required = false)
+    private com.javaee.aiservice.review.memory.CaseMemoryAnswer caseMemoryAnswer;
+
     public boolean recoveryEnabled() { return durableStore != null; }
 
     public AgentRunStore.Run submitDurable(AgentExecutionRequest request, String asyncId) {
@@ -296,6 +299,11 @@ public class AgentExecutionService {
         String userId = requestUserContext.getRequiredUserId();
         request.setUserId(userId);
 
+        if (caseMemoryAnswer != null && isBlank(request.getContinueTraceId())) {
+            var scoped = caseMemoryAnswer.answer(userId, request.getConversationId(), request.getTask(),
+                    request.getClientRequestId(), recoveryScope.get() == null ? null : recoveryScope.get().lease.id());
+            if (scoped.isPresent()) return scoped.get();
+        }
         String continueTraceId = request.getContinueTraceId();
         Map<String, Object> existingSnapshot = null;
         String traceId;

@@ -8,6 +8,7 @@
     <template v-if="current">
       <nav class="review-tabs" aria-label="审查步骤"><button v-for="item in tabs" :key="item.id" :class="{ active: tab === item.id }" @click="tab = item.id">{{ item.label }}</button></nav>
       <fieldset :disabled="disabled">
+        <CaseConversation v-if="tab === 'memory'" :key="current.caseId" :case-id="current.caseId" @confirm="tab = 'materials'" />
         <section v-if="tab === 'rules'" class="panel">
           <div class="section-title"><h2>1. 确认材料清单</h2><span class="tag">{{ snapshot ? '已有正式清单' : '等待发布' }}</span></div>
           <p class="muted">本轮由你手工录入并确认规则。系统会标记为用户规则，不冒充官方原文；自动候选提取尚未接通。</p>
@@ -89,6 +90,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { reviewM0Api as api, reviewError } from '../../api/reviewM0'
 import { runningJob, useReviewM0 } from '../../composables/useReviewM0'
+import CaseConversation from './CaseConversation.vue'
 import FilePicker from './ReviewFilePicker.vue'
 import ReviewEvidence from './ReviewEvidence.vue'
 import TaskRunPanel from '../components/TaskRunPanel.vue'
@@ -96,7 +98,7 @@ import './reviewM0.css'
 const route = useRoute(), router = useRouter()
 const state = useReviewM0(api, values => router.replace({ query: { ...route.query, ...values } }))
 const { current, bases, draft, snapshot, sources, materials, assignments, report, reportChecklist, job, uploadConfirmation, busy, loading, loadFailed, error, ready, refresh, mutate, startReview, confirmUpload, showLatestReport, resumePoll, cancel } = state
-const tabs = [{ id: 'rules', label: '1 规则确认' }, { id: 'materials', label: '2 材料与分配' }, { id: 'report', label: '3 审查结果' }, { id: 'bases', label: '官方依据' }]
+const tabs = [{ id: 'rules', label: '1 规则确认' }, { id: 'materials', label: '2 材料与分配' }, { id: 'report', label: '3 审查结果' }, { id: 'bases', label: '官方依据' }, { id: 'memory', label: '案例会话' }]
 const tab = ref('rules'), acknowledged = ref([]), uploadAcknowledged = ref(false), selectedAssignments = ref([])
 const basisFile = ref(null), materialFile = ref(null), basisRole = ref('APPLICATION_NOTICE'), submissionName = ref(''), editing = ref(null), changedMaterialId = ref('')
 const renames = reactive({}), ignoreReasons = reactive({})
@@ -110,7 +112,7 @@ const validRule = computed(() => ruleForm.displayName.trim() && Number.isInteger
 const isZip = computed(() => /\.zip$/i.test(materialFile.value?.name || ''))
 const jobRunning = computed(() => runningJob(job.value?.status))
 const assignmentKey = (materialId, requirementId) => JSON.stringify([materialId, requirementId])
-const savedAssignmentKeys = computed(() => assignments.value.assignments.filter(a => a.status === 'USER_CONFIRMED').map(a => assignmentKey(a.materialId, a.requirementId)).sort())
+const savedAssignmentKeys = computed(() => assignments.value.assignments.filter(a => a.status === 'USER_CONFIRMED' && materials.value.some(m => m.materialId === a.materialId && m.status !== 'REMOVED')).map(a => assignmentKey(a.materialId, a.requirementId)).sort())
 const assignmentsDirty = computed(() => JSON.stringify([...selectedAssignments.value].sort()) !== JSON.stringify(savedAssignmentKeys.value))
 const basisRoles = { APPLICATION_NOTICE: '申报通知', FILLING_GUIDE: '填写说明', OFFICIAL_TEMPLATE: '官方模板' }
 const applicability = { APPLIES: '适用', DOES_NOT_APPLY: '不适用', NEEDS_USER_DECISION: '待明确适用性' }
@@ -144,9 +146,9 @@ async function renameMaterial(material) { const body = { expectedVersion: materi
 async function saveAssignments() { const body = { expectedAssignmentRevision: assignments.value.assignmentRevision, assignments: selectedAssignments.value.map(value => { const [materialId, requirementId] = JSON.parse(value); return { materialId, requirementId, status: 'USER_CONFIRMED' } }) }; await mutate('assignments', body, key => api.saveAssignments(current.value.caseId, body, key)) }
 async function ignore(finding) { const body = { reportId: report.value.reportId, findingId: finding.findingId, reason: ignoreReasons[finding.findingId] || null }; await mutate('ignore', body, key => api.ignore(current.value.caseId, body.reportId, body.findingId, body.reason, key)) }
 async function download(material) { try { const value = await api.download(current.value.caseId, material.materialId); const url = URL.createObjectURL(value.blob); const a = document.createElement('a'); a.href = url; a.download = value.name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000) } catch (failure) { error.value = reviewError(failure) } }
-watch(() => route.params.caseId, async id => { resetRule(); basisFile.value = null; materialFile.value = null; acknowledged.value = []; selectedAssignments.value = []; uploadAcknowledged.value = false; Object.keys(renames).forEach(key => delete renames[key]); Object.keys(ignoreReasons).forEach(key => delete ignoreReasons[key]); tab.value = route.query.report || route.query.job ? 'report' : 'rules'; await state.open(id, { report: typeof route.query.report === 'string' ? route.query.report : null, job: typeof route.query.job === 'string' ? route.query.job : null }) }, { immediate: true })
+watch(() => route.params.caseId, async id => { resetRule(); basisFile.value = null; materialFile.value = null; acknowledged.value = []; selectedAssignments.value = []; uploadAcknowledged.value = false; Object.keys(renames).forEach(key => delete renames[key]); Object.keys(ignoreReasons).forEach(key => delete ignoreReasons[key]); tab.value = route.query.report || route.query.job ? 'report' : route.query.session ? 'memory' : 'rules'; await state.open(id, { report: typeof route.query.report === 'string' ? route.query.report : null, job: typeof route.query.job === 'string' ? route.query.job : null }) }, { immediate: true })
 watch(() => draft.value?.revision, () => { acknowledged.value = [] })
-watch(() => assignments.value.assignmentRevision, () => { selectedAssignments.value = [...savedAssignmentKeys.value] })
+watch(savedAssignmentKeys, () => { selectedAssignments.value = [...savedAssignmentKeys.value] })
 watch(() => current.value?.materialSetRevision, () => { uploadAcknowledged.value = false })
 watch(() => current.value?.currentChecklistSnapshotId, () => { uploadAcknowledged.value = false })
 </script>

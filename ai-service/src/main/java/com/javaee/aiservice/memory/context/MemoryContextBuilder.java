@@ -46,6 +46,15 @@ public class MemoryContextBuilder {
     }
 
     public MemoryContext build(MemoryContextRequest request) {
+        return assemble(request, true);
+    }
+
+    /** Current assignment answers cannot use prior decisions as evidence. */
+    public MemoryContext buildCurrentFacts(MemoryContextRequest request) {
+        return assemble(request, false);
+    }
+
+    private MemoryContext assemble(MemoryContextRequest request, boolean includeHistory) {
         require(request);
         int budget = properties.inputBudget(request.model());
         List<String> trimming = new ArrayList<>();
@@ -117,7 +126,7 @@ public class MemoryContextBuilder {
             trimming.add("RUNTIME_STATE_TRIMMED_BY_BUDGET");
         }
 
-        MemorySummaryView summary = summaryProvider.findOwned(request.conversationId(), request.userId())
+        MemorySummaryView summary = !includeHistory ? null : summaryProvider.findOwned(request.conversationId(), request.userId())
                 .orElse(null);
         long coverage = 0L;
         String summaryBlock = summary == null || summary.renderedText() == null || summary.renderedText().isBlank()
@@ -138,7 +147,7 @@ public class MemoryContextBuilder {
             trimming.add("SUMMARY_TRIMMED_BY_BUDGET");
         }
 
-        List<ConversationMessage> loaded = loadHistory(
+        List<ConversationMessage> loaded = !includeHistory ? List.of() : loadHistory(
                 request.conversationId(), request.userId(), coverage, request.currentMessageSequence(), budget);
         List<HistoryUnit> units = historyUnits(loaded, trimming);
         List<HistoryUnit> selectedUnits = new ArrayList<>();
