@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import threading
 import time
 import uuid
@@ -21,10 +22,15 @@ class Meter(Selector):
         state=self.server.sample
         body=self.request_json()
         prompt=body['messages'][0]['content']
-        if state is None or state['marker'] not in prompt or self.server.remaining<=0:
+        if state is None or state['marker'] not in prompt:
             self.send_error(403)
             return
-        self.server.remaining-=1
+        with self.server.budget_lock:
+            if self.server.remaining<=0:
+                state['failed']=True
+                self.send_error(429)
+                return
+            self.server.remaining-=1
         params=dict(model=config.model,messages=body['messages'],temperature=0,max_tokens=512)
         request=Request(config.endpoint,data=json.dumps(params).encode(),headers={'Content-Type':'application/json'})
         if os.getenv('CASE_EVAL_KEY'):
@@ -122,7 +128,8 @@ def run(config,server):
                     stale=sum(r['stale'] for r in group),leaks=sum(r['leak'] for r in group),
                     input_tokens=sum(r['input_tokens'] for r in group),model_calls=sum(r['calls'] for r in group),
                     p95_seconds=sorted(r['seconds'] for r in group)[math.ceil(.95*len(group))-1])
-    report={'questions':3,'repeats':config.repeats,'rows':rows,'parameters':dict(model=config.model,temperature=0,max_tokens=512)}
+    report={'commit':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
+            'call_budget':config.max_calls,'questions':3,'repeats':config.repeats,'rows':rows,'parameters':dict(model=config.model,temperature=0,max_tokens=512)}
     for arm in ['session','case']:
         group=[r for r in rows if r['arm']==arm]
         report[arm]=dict(total=metrics(group),by_category={k:metrics([r for r in group if r['category']==k])
@@ -146,6 +153,7 @@ if __name__=='__main__':
         parser.error('Invalid endpoint or run budget')
     server=ThreadingHTTPServer(('127.0.0.1',19190),Meter)
     server.config=args
+    server.budget_lock=threading.Lock()
     server.remaining=args.max_calls
     server.sample=None
     threading.Thread(target=server.serve_forever,daemon=True).start()
