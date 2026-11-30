@@ -38,6 +38,8 @@ python scripts/evals/case_memory_flow.py --restart --browser
 
 手工操作可在本副本停止后再次 Start 并省略 -PairedEvaluation。无本地模型时，案例回答直接列出已核验的当前关系。配置 ai.case-memory.local-model-url 可以接入本地 OpenAI 兼容 chat/completions，限定 HTTP 127.0.0.1，模型负责选择相关关系，服务端从重读的记录构造回答。配置 ai.case-memory.local-model 设置模型名称和输入窗口匹配键。表 case_memory_conversation 与案例、会话级联删除。未启用自动迁移时，在原有两个模块的表创建后执行 db/case-memory/V001__case_conversation.sql。历史分配沿不可变 materialId/sourceId 对应的挂接快照核验，来源缺证时须重新挂接当前文件并确认，缺确认人时再次保存用途。
 
+完整 AI 模块回归可在 Initialize 之后单独运行 `pwsh -File scripts/evals/CaseMemoryRegression.ps1 -Offline`。先设置 JAVA_HOME 为 JDK 17。脚本从本次打包的 document-service JAR 提供旧解析器门所需的依赖，使用隔离服务配置并禁用外部模型。请在 Start 之前执行，避免重新打包正在运行的 JAR。
+
 ## 真实模型对照
 
 先以 -PairedEvaluation 启动隔离服务。该配置将普通 Agent 的 glm-5 适配器与案例选择器指向同一回环评测进程。只有运行 case_memory_pair.py 时，进程才按显式 endpoint、model 和调用上限发送本轮合成数据。CASE_EVAL_KEY 可由授权配置注入。应按已批准的费用、输入和输出上限选择参数。每次生成设置 temperature=0、max_tokens=512。默认一轮三道题，每题两种独立会话，外部用量包含普通 Agent 的规划和回答。服务须返回 usage.prompt_tokens。

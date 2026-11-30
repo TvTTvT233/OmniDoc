@@ -53,6 +53,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+@org.springframework.test.context.ActiveProfiles("m0-security-probe")
 @WebMvcTest(controllers = ReviewM0SecurityFilterChainTest.SecurityProbeController.class)
 @ContextConfiguration(classes = ReviewM0SecurityFilterChainTest.SecurityProbeController.class)
 @ImportAutoConfiguration(exclude = UserDetailsServiceAutoConfiguration.class)
@@ -318,6 +319,7 @@ class ReviewM0SecurityFilterChainTest {
         return names;
     }
 
+    @org.springframework.context.annotation.Profile("m0-security-probe")
     @RestController
     static class SecurityProbeController {
         private final RequestUserContext users;
