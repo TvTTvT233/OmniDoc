@@ -12,13 +12,14 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
-@ConditionalOnProperty(name="ai.review-m0.persistence.enabled", havingValue="true")
+@ConditionalOnProperty(name={"ai.memory.enabled","ai.review-m0.persistence.enabled"}, havingValue="true")
 public class CaseMemoryAnswer {
     private final CaseMemoryService memory;
     private final ConversationService conversations;
     private final MemoryContextBuilder builder;
     private final ObjectMapper json;
     private final URI endpoint;
+    private final RestClient localModel;
     private final String model;
 
     public CaseMemoryAnswer(CaseMemoryService memory, ConversationService conversations, MemoryContextBuilder builder,
@@ -29,6 +30,12 @@ public class CaseMemoryAnswer {
         this.builder=builder;
         this.json=json;
         this.model=model;
+        var client = java.net.http.HttpClient.newBuilder()
+                .connectTimeout(java.time.Duration.ofSeconds(5))
+                .followRedirects(java.net.http.HttpClient.Redirect.NEVER).build();
+        var factory = new org.springframework.http.client.JdkClientHttpRequestFactory(client);
+        factory.setReadTimeout(java.time.Duration.ofSeconds(30));
+        localModel = RestClient.builder().requestFactory(factory).build();
         endpoint=url.isBlank()?null:URI.create(url);
         if (endpoint!=null && !("http".equals(endpoint.getScheme()) && "127.0.0.1".equals(endpoint.getHost())))
             throw new IllegalArgumentException("Case memory local model requires a loopback endpoint");
@@ -45,7 +52,7 @@ public class CaseMemoryAnswer {
                 question,0,Map.of(),List.of(),payload));
         Set<String> selected=null;
         if (endpoint!=null) {
-            var response=RestClient.create().post().uri(endpoint).body(Map.of("model",model,"temperature",0,
+            var response=localModel.post().uri(endpoint).body(Map.of("model",model,"temperature",0,
                     "messages",List.of(Map.of("role","user","content",context.rendered()))))
                     .retrieve().body(com.fasterxml.jackson.databind.JsonNode.class);
             try {

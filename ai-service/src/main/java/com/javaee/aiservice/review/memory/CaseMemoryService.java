@@ -16,7 +16,8 @@ import java.sql.SQLException;
 import java.util.*;
 
 @Service
-@ConditionalOnProperty(name="ai.review-m0.persistence.enabled", havingValue="true")
+@org.springframework.context.annotation.DependsOn({"memorySchemaInitializer", "reviewM0SchemaInitializer"})
+@ConditionalOnProperty(name={"ai.memory.enabled","ai.review-m0.persistence.enabled"}, havingValue="true")
 public class CaseMemoryService {
     public record Fact(String state, String name, String requirement, String confirmedBy,
                        String confirmedAt, String materialId, String assignmentId) {

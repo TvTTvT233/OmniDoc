@@ -11,7 +11,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/review-m0/cases/{caseId}/conversations")
-@ConditionalOnProperty(name="ai.review-m0.persistence.enabled", havingValue="true")
+@ConditionalOnProperty(name={"ai.memory.enabled","ai.review-m0.persistence.enabled"}, havingValue="true")
 public class CaseMemoryController {
     private final CaseMemoryService memory;
     private final RequestUserContext users;

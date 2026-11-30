@@ -215,7 +215,9 @@ public final class MaterialLifecycleService {
                 previousMap.put(new AssignmentKey(assignment.materialId(), assignment.requirementId()),
                         assignment.status());
             }
-            if (requestedMap.equals(previousMap)) {
+            boolean missingConfirmer = previous.stream().anyMatch(assignment ->
+                    assignment.status() == AssignmentStatus.USER_CONFIRMED && !ownerId.equals(assignment.decidedBy()));
+            if (!missingConfirmer && requestedMap.equals(previousMap)) {
                 return previous;
             }
             Set<AssignmentKey> union = new HashSet<>(previousMap.keySet());
