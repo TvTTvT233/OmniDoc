@@ -12,11 +12,17 @@ class CurrentDocumentServiceFailureBaselineTest {
                 "document-service/src/main/java/com/javaee/documentservice/service/impl/DocumentServiceImpl.java");
 
         assertThat(implementation)
-                .contains("content = DocumentParserUtil.parseDocumentStrict(fileContent, fileName)")
+                .contains("StructuredDocument.parse(fileContent, fileName)")
+                .contains("content = structure.text()")
+                .contains("document.setSnapshotState(\"PARSE_FAILED\")")
                 .contains("document.setParseState(\"FAILED\")")
                 .contains("if (\"READY\".equals(document.getParseState()))")
                 .contains("indexService.snapshotAndSchedule(document")
                 .contains("vo.setContent(content)");
+        String parser = RepositorySourceEvidence.read(
+                "document-service/src/main/java/com/javaee/documentservice/consistency/StructuredDocument.java");
+        assertThat(parser).contains("DocumentParserUtil.parseDocumentStrict(bytes,name)")
+                .contains("PDF_TEXT_UNAVAILABLE_REQUIRES_MANUAL_REVIEW");
     }
 
     @Test

@@ -3,7 +3,6 @@ package com.javaee.aiservice.consistency;
 import com.javaee.aiservice.AiServiceApplication;
 import com.javaee.aiservice.rag.DocumentVectorizer;
 import org.springframework.boot.SpringApplication;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 
@@ -13,7 +12,7 @@ public final class ServiceFlowEvaluationApplication {
         new SpringApplication(AiServiceApplication.class, SyntheticEmbedding.class).run(args);
     }
 
-    @TestConfiguration
+    // Registered explicitly by this launcher. Ordinary application tests must not discover the fixture.
     public static class SyntheticEmbedding {
         @Bean @Primary DocumentVectorizer serviceFlowVectorizer() {
             return new DocumentVectorizer() {

@@ -4,7 +4,6 @@ import com.javaee.aiservice.AiServiceApplication;
 import com.javaee.aiservice.agent.ChatService;
 import com.javaee.aiservice.rag.DocumentVectorizer;
 import org.springframework.boot.SpringApplication;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
@@ -15,7 +14,7 @@ public final class SyntheticConsistencyApplication {
     public static void main(String[] args) {
         new SpringApplication(AiServiceApplication.class, SyntheticConfiguration.class).run(args);
     }
-    @TestConfiguration
+    // Registered explicitly by this launcher. Ordinary application tests must not discover the fixture.
     public static class SyntheticConfiguration {
         @Bean @Primary DocumentVectorizer syntheticVectorizer(Environment env) {
             return new DocumentVectorizer() {
