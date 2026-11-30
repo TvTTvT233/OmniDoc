@@ -46,7 +46,9 @@ class Selector(BaseHTTPRequestHandler):
 
 
 def sql(statement):
-    subprocess.run(['docker','exec','-i','omnidoc-case-memory-v1-mysql-1','sh','-c',
+    project=(ROOT/'.local/case-runtime/project-name.txt').read_text().strip()
+    assert re.fullmatch(r'omnidoc-case-memory-[a-z0-9-]+',project)
+    subprocess.run(['docker','exec','-i',project+'-mysql-1','sh','-c',
                     'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot omnidoc'],
                    input=statement.encode(),check=True)
 

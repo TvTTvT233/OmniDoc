@@ -13,7 +13,14 @@ foreach ($name in 'Runtime.ps1','compose.yml') {
     }
     [IO.File]::WriteAllText("$private/$name",$content)
 }
-$env:COMPOSE_PROJECT_NAME='omnidoc-case-memory-v1'
+$projectFile=Join-Path $private 'project-name.txt'
+if (!(Test-Path $projectFile)) {
+    $digest=[Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant()))
+    $name='omnidoc-case-memory-'+[Convert]::ToHexString($digest).Substring(0,12).ToLowerInvariant()
+    [IO.File]::WriteAllText($projectFile,$name)
+}
+$env:COMPOSE_PROJECT_NAME=(Get-Content -Raw $projectFile).Trim()
+if ($env:COMPOSE_PROJECT_NAME -notmatch '^omnidoc-case-memory-[a-z0-9-]+$') { throw 'Invalid isolated Compose project.' }
 if ($ControlledModel) { $env:AI_CASE_MEMORY_LOCAL_MODEL_URL='http://127.0.0.1:19190/v1/chat/completions' }
 if ($PairedEvaluation) {
     $env:AI_CASE_MEMORY_LOCAL_MODEL_URL='http://127.0.0.1:19190/v1/chat/completions'

@@ -27,7 +27,7 @@ cd web
 node --insecure-http-parser node_modules/vite/bin/vite.js --host 127.0.0.1 --port 6173 --strictPort
 ```
 
-在第二个终端用 Python 3 和 Playwright 运行，需要本机安装 Edge。测试运行期间绑定 19190 的受控模型从实际 HTTP 请求中选取证据 ID。普通会话对照走原有 Agent 路径。五个 Java 服务使用 19080–19084，Compose 项目 omnidoc-case-memory-v1 拥有独立数据卷和端口。运行器拒绝替换被占用的服务端口。数据库中模拟旧摘要、缺确认人和撤权时仅改本轮合成数据。
+在第二个终端用 Python 3 和 Playwright 运行，需要本机安装 Edge。测试运行期间绑定 19190 的受控模型从实际 HTTP 请求中选取证据 ID。普通会话对照走原有 Agent 路径。五个 Java 服务使用 19080–19084，Compose 项目名按副本路径生成并保存在 .local/case-runtime/project-name.txt，每个新副本使用自己的数据卷；默认端口须空闲。运行器拒绝替换被占用的服务端口。数据库中模拟旧摘要、缺确认人和撤权时仅改本轮合成数据。
 
 ```powershell
 python -m pip install playwright
