@@ -217,6 +217,10 @@ public final class ReviewM0Controller {
                 input.transferTo(output);
             }
         };
+        return downloadResponse(payload, body);
+    }
+
+    public static <T> ResponseEntity<T> downloadResponse(DownloadPayload payload, T body) {
         ResponseEntity.BodyBuilder response = ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(payload.contentType()))
                 .header(HttpHeaders.CONTENT_DISPOSITION, payload.contentDisposition())

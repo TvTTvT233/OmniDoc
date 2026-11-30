@@ -173,7 +173,8 @@ def run(args):
     first=result['facts'][0]
     assert len(result['facts'])==1 and first['requirement']=='alpha-transcript' and first['name']=='transcript.pdf'
     path=root+'/evidence/'+first['assignmentId']
-    assert evidence(a,path)==pdf('v1')
+    for _ in range(10):
+        assert evidence(a,path)==pdf('v1')
     assert 'beta-secret' not in PROMPTS[-1] and 'gamma-secret' not in PROMPTS[-1]
     for user,target in [(a,cb+'/conversations/'+s2+'/facts'),(a,ca+'/conversations/'+sb+'/evidence/'+first['assignmentId']),(b,path)]:
         assert user.call('GET',target,token=user.token)[0]==404
