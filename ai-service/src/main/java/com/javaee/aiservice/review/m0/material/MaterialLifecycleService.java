@@ -219,6 +219,8 @@ public final class MaterialLifecycleService {
                 return previous;
             }
             Set<AssignmentKey> union = new HashSet<>(previousMap.keySet());
+            // A withdrawn material cannot acquire another assignment, including a rejected tombstone.
+            union.removeIf(key -> !requestedMap.containsKey(key) && !repository.materialExistsOwned(ownerId, caseId, key.materialId()));
             union.addAll(requestedMap.keySet());
             List<AssignmentKey> ordered = union.stream()
                     .sorted(Comparator.comparing(AssignmentKey::materialId)
