@@ -24,7 +24,7 @@ class DocumentSegmentsControllerTest {
     AnnotationConfigWebApplicationContext context; MockMvc mvc;
     DocumentReadAccessClient access; DocumentSegmentReadService segments;
     String token;
-    @Configuration @EnableWebMvc
+    @EnableWebMvc
     @Import({SecurityConfig.class,JwtAuthenticationFilter.class,DocumentSegmentsController.class,RequestUserContext.class,
             com.javaee.aiservice.review.m0.api.ReviewM0AuthenticationEntryPoint.class})
     static class Config {
