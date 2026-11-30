@@ -72,8 +72,10 @@ def run(config,server):
             verifier=session(c,base)
             ref=None
             if category!='no_fact':
-                saved=save(c,base,[relation(source,req[0])])
-                ref=saved['assignments'][0]['assignmentId']
+                save(c,base,[relation(source,req[0])])
+                status, facts=c.call('GET',base+'/conversations/'+verifier+'/facts',token=c.token)
+                assert status==200 and len(facts)==1
+                ref=facts[0]['assignmentId']
             if category=='reconfirm':
                 c.api('DELETE',base+'/submission-sources/'+source['sourceId'],{'expectedVersion':source['version']})
             marker=uuid.uuid4().hex

@@ -223,7 +223,11 @@ def run(args):
     assert third['state']=='CONFIRMED'
     file=fresh['fileId']
     assert re.fullmatch(r'[a-zA-Z0-9_-]+',file)
-    sql(f"UPDATE file_metadata SET owner_id=NULL WHERE file_id='{file}'")
+    sql(f"UPDATE file_metadata SET content_signature='UNVERIFIED_FIXTURE' WHERE file_id='{file}'")
+    pending=ask(a,s2)
+    assert '待核验' in pending['answer'] and pending['facts'][0]['state']=='UNVERIFIED'
+    assert a.call('GET',root+'/evidence/'+third['assignmentId'],token=a.token)[0]==404
+    sql(f"UPDATE file_metadata SET content_signature='PDF',owner_id=NULL WHERE file_id='{file}'")
     result=ask(a,s2)
     assert 'transcript' not in PROMPTS[-1] and 'transcript' not in result['answer']
     assert a.call('GET',root+'/evidence/'+third['assignmentId'],token=a.token)[0]==404
