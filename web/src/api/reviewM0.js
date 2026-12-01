@@ -77,7 +77,7 @@ export const reviewM0Api = {
   seen: async (caseId, session, receipt) => data(await request.post(path(caseId, `/conversations/${id(session)}/timeline/${id(receipt)}/seen`))),
   reminders: (caseId, session) => get(path(caseId, `/conversations/${id(session)}/timeline/reminders`)),
   explain: async (caseId, session, receipt, ordinal) => data(await request.get(path(caseId, `/conversations/${id(session)}/timeline/explain`), { params: { receipt, ordinal } })),
-  ask: async (session, task) => data(await request.post('/ai/agent/execute', { conversationId: session, task, clientRequestId: crypto.randomUUID() })),
+  ask: async (session, task, receipt) => data(await request.post('/ai/agent/execute', { conversationId: session, task, ...(receipt && {context:{caseReviewReceipt:receipt}}), clientRequestId: crypto.randomUUID() })),
   async download(caseId, materialId, session, assignment) {
     const token = localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN)
     const suffix = session ? `/conversations/${id(session)}/evidence/${id(assignment)}` : `/materials/${id(materialId)}/download`

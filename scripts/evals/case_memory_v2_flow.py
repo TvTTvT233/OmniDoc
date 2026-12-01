@@ -43,6 +43,8 @@ def suite(c, b):
     other, _ = setup(c, 'v2-beta')
     third, _ = setup(b, 'v2-gamma')
     first, second, elsewhere, stranger = review(c, case), review(c, case), review(c, other), review(b, third)
+    sql(f"UPDATE review_m0_case SET created_at='2020-01-01' WHERE case_id='{other.rsplit('/',1)[1]}'")
+    assert '旧案例' in c.api('POST',elsewhere)['coverage']
     empty = c.api('POST', first)
     assert not empty['items'] and empty['coverage']
     x, y = attach(c, case, 'version-x'), attach(c, case, 'version-y')
@@ -138,9 +140,14 @@ def verify_restart(c,path,tail,reminders_before):
     assert not c.api('POST',path)['items'] and reminders(c,path)==reminders_before
     assert explain(c,path,tail)['item']==tail['items'][1]
     item=tail['items'][1]
+    body=dict(conversationId=path.split('/')[-2],task='刚才第二项为什么',context=dict(caseReviewReceipt=tail['receipt']),
+              clientRequestId=__import__('uuid').uuid4().hex)
+    assert c.api('POST','/api/ai/agent/execute',body)['item']['analysisId']==item['analysisId']
     doc=c.api('GET',API+'/'+item['analysisId'])['analysis']['versions']['documentId']
     c.api('DELETE','/api/documents/'+doc)
     assert reminders(c,path)==[]
+    replay=c.api('POST','/api/ai/agent/execute',body)
+    assert replay['item']['action']=='UNAVAILABLE' and '简报' not in replay['answer']
     redacted=explain(c,path,tail)['item']
     assert redacted['action']=='UNAVAILABLE' and not redacted['analysisId'] and '简报' not in str(redacted)
     passed('T6 revoked notice removes reminder and denies old clause reference')

@@ -110,12 +110,13 @@ async function create() {
   await open(conversationId)
 }
 async function ask() {
-  if (/回顾|上次查看后|未读变更/.test(question.value)) return recap()
   if (/第.+[项条]/.test(question.value)) {
-    const matches = [...question.value.matchAll(/第([一二三四五六七八九十]|\d{1,2})[项条]/g)]
-    const numeral = matches.length === 1 ? matches[0][1] : ''
-    return explain(Number(numeral) || (numeral ? '一二三四五六七八九十'.indexOf(numeral)+1 : 0))
+    const result = await api.ask(session.value, question.value, sessionStorage.getItem(receiptKey()))
+    detail.value = result.item
+    answer.value = result.answer
+    return
   }
+  if (/回顾|上次查看后|未读变更/.test(question.value)) return recap()
   detail.value = null
   const result = await api.ask(session.value, question.value)
   if (result.status !== 'success') throw Error('CASE_ANSWER_UNAVAILABLE')

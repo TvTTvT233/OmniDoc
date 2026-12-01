@@ -65,8 +65,13 @@ public class CaseTimeline {
         db.update("INSERT INTO case_memory_page(receipt,conversation_id,start_seq,last_seq,ceiling,reverse_page) VALUES(?,?,?,?,?,?)",
                 id,c.conversation,start,last,ceiling,reverse);
         if(reverse) Collections.reverse(items);
-        String first=db.queryForObject("SELECT MIN(created_at) FROM case_memory_event WHERE case_id=?",String.class,c.caseId);
-        return new Window(id,start,last,ceiling,items,first==null?"尚无已记录的变更；旧案例可查看当前材料用途。":"首条可核验记录："+first);
+        String coverage=db.queryForObject("""
+                SELECT CASE WHEN c.created_at<m.installed_at
+                    THEN CONCAT('旧案例：变更记录自 ',m.installed_at,' 起启用。更早用途请查当前材料。')
+                    ELSE CONCAT('案例创建于 ',c.created_at,'。') END
+                FROM review_m0_case c CROSS JOIN case_memory_rollout m WHERE c.case_id=? AND m.id=1
+                """,String.class,c.caseId);
+        return new Window(id,start,last,ceiling,items,coverage);
     }
 
     @Transactional
@@ -84,6 +89,14 @@ public class CaseTimeline {
                     ON DUPLICATE KEY UPDATE seen=GREATEST(seen,VALUES(seen))
                     """,c.caseId,c.owner,page.last);
         return Math.max(seen,page.last);
+    }
+
+    static int ordinal(String question) {
+        if(question.indexOf('第')!=question.lastIndexOf('第')) return 0;
+        var match=java.util.regex.Pattern.compile("第\\s*([一二三四五六七八九十]|[0-9]{1,2})\\s*[项条]").matcher(question);
+        if(!match.find()) return 0;
+        String n=match.group(1);
+        return Character.isDigit(n.charAt(0))?Integer.parseInt(n):"一二三四五六七八九十".indexOf(n)+1;
     }
 
     public Optional<Item> explain(Context c,String receipt,int ordinal) {

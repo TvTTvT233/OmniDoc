@@ -43,25 +43,38 @@ public class CaseMemoryAnswer {
             throw new IllegalArgumentException("Case memory local model requires a loopback endpoint");
     }
 
+    public Optional<Map<String,Object>> reviewQuestion(String owner,String conversation,String question,String receipt) {
+        if(conversation==null || question==null) return Optional.empty();
+        boolean ordinal=question.matches("(?s).*第.+[项条].*");
+        boolean recap=question.contains("回顾") || question.contains("上次查看后") || question.contains("未读变更");
+        if(!ordinal && !recap) return Optional.empty();
+        var binding=memory.binding(owner,conversation);
+        if(binding.isEmpty()) return Optional.empty();
+        var attrs=org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        String token=attrs instanceof org.springframework.web.context.request.ServletRequestAttributes servlet?
+                servlet.getRequest().getHeader("Authorization"):null;
+        var context=new CaseTimeline.Context(owner,binding.get(),conversation,token);
+        Map<String,Object> result=new LinkedHashMap<>(Map.of("conversationId",conversation,"status","success",
+                "facts",List.of(),"modelUsed",false));
+        if(ordinal) {
+            var item=timeline.explain(context,receipt,CaseTimeline.ordinal(question));
+            result.put("answer",item.map(i->i.history()+"。"+i.current()).orElse("请先打开回顾并指定本页的条目。"));
+            item.ifPresent(i->result.put("item",i));
+        } else {
+            var page=timeline.page(context,null,10,false);
+            result.put("page",page);
+            var lines=new ArrayList<String>();
+            for (var item:page.items()) lines.add((lines.size()+1)+". "+item.history());
+            result.put("answer",lines.isEmpty()?"上次查看后没有新变更。":String.join("\n",lines));
+        }
+        return Optional.of(result);
+    }
+
     public Optional<Map<String,Object>> answer(String owner,String conversation,String question,String requestId,String trace) {
         if (conversation==null) return Optional.empty();
         var binding=memory.binding(owner,conversation);
         if (binding.isEmpty()) return Optional.empty();
-        if(question!=null && question.matches(".*第.+[项条].*")) {
-            var match=java.util.regex.Pattern.compile("第([一二三四五六七八九十]|[0-9]{1,2})[项条]").matcher(question);
-            int index=0;
-            if(match.find()) {
-                String value=match.group(1);
-                index=Character.isDigit(value.charAt(0))?Integer.parseInt(value):"一二三四五六七八九十".indexOf(value)+1;
-                if(match.find()) index=0;
-            }
-            var attrs=org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
-            String token=attrs instanceof org.springframework.web.context.request.ServletRequestAttributes servlet?
-                    servlet.getRequest().getHeader("Authorization"):null;
-            var item=timeline.explain(new CaseTimeline.Context(owner,binding.get(),conversation,token),null,index);
-            String answer=item.map(i->i.history()+"。"+i.current()).orElse("请先打开回顾并指定本页的条目。");
-            return Optional.of(Map.of("conversationId",conversation,"status","success","answer",answer,"facts",List.of(),"modelUsed",false));
-        }
+
         var facts=memory.facts(owner,binding.get(),conversation);
         String payload=json.valueToTree(facts).toString();
         var context=builder.buildCurrentFacts(new MemoryContextRequest(conversation,owner,model,MemoryCallStage.DIRECT_ANSWER,

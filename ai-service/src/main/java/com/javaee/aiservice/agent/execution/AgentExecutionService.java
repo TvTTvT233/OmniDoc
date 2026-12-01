@@ -284,6 +284,13 @@ public class AgentExecutionService {
             java.util.function.Consumer<String> onTraceCreated) {
         validateRequest(request);
 
+        // A live review is permission-dependent and must not be replayed from the durable result cache.
+        if(caseMemoryAnswer!=null && recoveryScope.get()==null && asyncJobId==null && isBlank(request.getContinueTraceId())) {
+            Object receipt=request.getContext()==null?null:request.getContext().get("caseReviewReceipt");
+            var review=caseMemoryAnswer.reviewQuestion(requestUserContext.getRequiredUserId(),request.getConversationId(),
+                    request.getTask(),receipt instanceof String key ? key : null);
+            if(review.isPresent()) return review.get();
+        }
         if(durableStore!=null && recoveryScope.get()==null) {
             AgentRunStore.Run run;
             if(!isBlank(request.getContinueTraceId())) {
