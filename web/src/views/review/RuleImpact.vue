@@ -71,7 +71,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '../../utils/request'
 import { docApi } from '../../api/document'
@@ -122,7 +122,11 @@ function show(data) {
 }
 async function read(id) {
   view.value = null
-  if (id) show((await request.get(root+'/'+encodeURIComponent(id))).data)
+  if (id) {
+    show((await request.get(root+'/'+encodeURIComponent(id))).data)
+    await nextTick()
+    if (route.query.old || route.query.new) locate({oldLine:Number(route.query.old),newLine:Number(route.query.new)})
+  }
 }
 async function selectDocument() {
   history.value = []

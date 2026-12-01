@@ -8,7 +8,7 @@
     <template v-if="current">
       <nav class="review-tabs" aria-label="审查步骤"><button v-for="item in tabs" :key="item.id" :class="{ active: tab === item.id }" @click="tab = item.id">{{ item.label }}</button></nav>
       <fieldset :disabled="disabled">
-        <CaseConversation v-if="tab === 'memory'" :key="current.caseId" :case-id="current.caseId" @confirm="tab = 'materials'" />
+        <CaseConversation v-if="tab === 'memory'" :key="current.caseId" :case-id="current.caseId" @confirm="tab = 'materials'" @review="tab = 'report'" />
         <section v-if="tab === 'rules'" class="panel">
           <div class="section-title"><h2>1. 确认材料清单</h2><span class="tag">{{ snapshot ? '已有正式清单' : '等待发布' }}</span></div>
           <p class="muted">本轮由你手工录入并确认规则。系统会标记为用户规则，不冒充官方原文；自动候选提取尚未接通。</p>

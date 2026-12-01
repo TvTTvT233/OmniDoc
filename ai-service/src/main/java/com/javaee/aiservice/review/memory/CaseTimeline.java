@@ -87,6 +87,9 @@ public class CaseTimeline {
 
     public Optional<Item> explain(Context c,String receipt,int ordinal) {
         authorize(c);
+        if(receipt==null) receipt=db.queryForList("""
+                SELECT receipt FROM case_memory_page WHERE conversation_id=? ORDER BY created_at DESC,receipt DESC LIMIT 1
+                """,String.class,c.conversation).stream().findFirst().orElse(null);
         if(receipt==null || ordinal<1 || ordinal>50) return Optional.empty();
         var b=bounds(c,receipt);
         var items=rows(c,b.start,b.last,ordinal);
