@@ -34,7 +34,8 @@ public class CaseMemoryService {
         this.conversations = conversations;
         this.files = files;
         if (properties.getSchema().getAutoMigration().isEnabled())
-            new ResourceDatabasePopulator(new ClassPathResource("db/case-memory/V001__case_conversation.sql"))
+            new ResourceDatabasePopulator(new ClassPathResource("db/case-memory/V001__case_conversation.sql"),
+                    new ClassPathResource("db/case-memory/V002__timeline.sql"))
                     .execute(Objects.requireNonNull(db.getDataSource()));
     }
 

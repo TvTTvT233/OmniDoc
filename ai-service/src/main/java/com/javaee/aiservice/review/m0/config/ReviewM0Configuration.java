@@ -175,10 +175,13 @@ public class ReviewM0Configuration {
     MaterialLifecycleService reviewM0MaterialLifecycleService(
             JdbcReviewM0MaterialRepository repository, ReviewCaseStore cases,
             ReviewM0FileAccess files, ZipArchiveInspector archives,
-            FormalContentInspector contentInspector, PlatformTransactionManager transactions
+            FormalContentInspector contentInspector, PlatformTransactionManager transactions,
+            org.springframework.context.ApplicationEventPublisher events
     ) {
-        return new MaterialLifecycleService(
+        var service = new MaterialLifecycleService(
                 repository, cases, files, archives, contentInspector, transactions);
+        service.setEventSink(events::publishEvent);
+        return service;
     }
 
     @Bean

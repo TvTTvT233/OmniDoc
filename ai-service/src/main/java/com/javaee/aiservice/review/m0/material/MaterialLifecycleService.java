@@ -57,6 +57,12 @@ public final class MaterialLifecycleService {
     private final FormalContentInspector contentInspector;
     private final TransactionTemplate transactions;
 
+    public record AssignmentsChanged(String actor, ReviewCase current, List<MaterialAssignment> before,
+                                     List<MaterialAssignment> after) {}
+    public record SourceRemoved(String actor, SubmissionSource source) {}
+    private java.util.function.Consumer<Object> events = ignored -> {};
+    public void setEventSink(java.util.function.Consumer<Object> events) { this.events = Objects.requireNonNull(events); }
+
     public MaterialLifecycleService(
             ReviewM0MaterialRepository repository,
             ReviewCaseStore caseStore,
@@ -148,6 +154,7 @@ public final class MaterialLifecycleService {
             repository.removeMaterialsForSourceOwned(ownerId, caseId, sourceId, newRevision, now);
             caseStore.advanceRevisionOwned(
                     ownerId, caseId, current.version(), RevisionKind.MATERIAL_SET, "MATERIAL_SOURCE_REMOVED");
+            events.accept(new SourceRemoved(ownerId, removed));
             return removed;
         }));
     }
@@ -241,6 +248,7 @@ public final class MaterialLifecycleService {
             }
             caseStore.advanceRevisionOwned(
                     ownerId, caseId, current.version(), RevisionKind.ASSIGNMENT, "MATERIAL_ASSIGNMENT_CHANGED");
+            events.accept(new AssignmentsChanged(ownerId, current, previous, result));
             return List.copyOf(result);
         }));
     }

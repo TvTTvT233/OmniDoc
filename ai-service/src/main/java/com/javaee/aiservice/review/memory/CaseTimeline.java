@@ -1,0 +1,143 @@
+package com.javaee.aiservice.review.memory;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.javaee.aiservice.review.m0.file.*;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
+import java.util.*;
+import static com.javaee.aiservice.review.memory.CaseMemoryService.missing;
+
+@Service
+@ConditionalOnProperty(name={"ai.memory.enabled","ai.review-m0.persistence.enabled"},havingValue="true")
+public class CaseTimeline {
+    public record Context(String owner,String caseId,String conversation,String token) {}
+    public record Item(long seq,String action,String history,String current,String assignmentId,String analysisId,
+                       Integer oldLine,Integer newLine) {}
+    public record Window(String receipt,long start,long last,long ceiling,List<Item> items,String coverage) {}
+    private record Bounds(long start,long last,long ceiling) {}
+    private final JdbcTemplate db;
+    private final CaseMemoryService memory;
+    private final ReviewM0FileAccess files;
+    private final ObjectMapper json;
+
+    public CaseTimeline(JdbcTemplate db, CaseMemoryService memory, ReviewM0FileAccess files,ObjectMapper json) {
+        this.db=db; this.memory=memory; this.files=files; this.json=json;
+    }
+
+    private void authorize(Context c) {
+        if (!memory.list(c.owner,c.caseId).contains(c.conversation)) throw missing();
+    }
+
+    private Bounds bounds(Context c,String receipt) {
+        return db.query("""
+                SELECT start_seq,last_seq,ceiling FROM case_memory_page WHERE receipt=? AND conversation_id=?
+                """,(r,n)->new Bounds(r.getLong(1),r.getLong(2),r.getLong(3)),receipt,c.conversation)
+                .stream().findFirst().orElseThrow(CaseMemoryService::missing);
+    }
+
+    private long seen(Context c) {
+        return db.queryForObject("SELECT COALESCE(MAX(seen),0) FROM case_memory_read_position WHERE case_id=? AND user_id=?",
+                Long.class,c.caseId,c.owner);
+    }
+
+    @Transactional
+    public Window page(Context c,String after,int limit) {
+        authorize(c);
+        if (limit<1 || limit>50) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        long start, ceiling;
+        if (after==null) {
+            start=seen(c);
+            ceiling=db.queryForObject("SELECT COALESCE(MAX(seq),0) FROM case_memory_event WHERE case_id=?",Long.class,c.caseId);
+        } else {
+            var prev=bounds(c,after);
+            start=prev.last; ceiling=prev.ceiling;
+        }
+        var events=rows(c,start,ceiling,limit);
+        var items=events.stream().map(row->render(c,row)).toList();
+        long last=items.isEmpty()?start:items.get(items.size()-1).seq;
+        String id=UUID.randomUUID().toString();
+        db.update("INSERT INTO case_memory_page(receipt,conversation_id,start_seq,last_seq,ceiling) VALUES(?,?,?,?,?)",
+                id,c.conversation,start,last,ceiling);
+        String first=db.queryForObject("SELECT MIN(created_at) FROM case_memory_event WHERE case_id=?",String.class,c.caseId);
+        return new Window(id,start,last,ceiling,items,first==null?"尚无已记录的变更；旧案例可查看当前材料用途。":"首条可核验记录："+first);
+    }
+
+    @Transactional
+    public long acknowledge(Context c,String receipt) {
+        // Serialize first-time acknowledgements too, before taking a repeatable-read snapshot.
+        if(db.queryForList("SELECT case_id FROM review_m0_case WHERE user_id=? AND case_id=? FOR UPDATE",
+                String.class,c.owner,c.caseId).isEmpty()) throw missing();
+        authorize(c);
+        var page=bounds(c,receipt);
+        long seen=seen(c);
+        if(seen<page.start) throw new ResponseStatusException(HttpStatus.CONFLICT,"请先确认上一页");
+        if(seen<page.last)
+            db.update("""
+                    INSERT INTO case_memory_read_position(case_id,user_id,seen) VALUES(?,?,?)
+                    ON DUPLICATE KEY UPDATE seen=GREATEST(seen,VALUES(seen))
+                    """,c.caseId,c.owner,page.last);
+        return Math.max(seen,page.last);
+    }
+
+    public Optional<Item> explain(Context c,String receipt,int ordinal) {
+        authorize(c);
+        if(receipt==null || ordinal<1 || ordinal>50) return Optional.empty();
+        var b=bounds(c,receipt);
+        var items=rows(c,b.start,b.last,ordinal);
+        return items.size()<ordinal ? Optional.empty() : Optional.of(render(c,items.get(ordinal-1)));
+    }
+
+    private List<Map<String,Object>> rows(Context c,long start,long end,int limit) {
+        return db.queryForList("SELECT * FROM case_memory_event WHERE case_id=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?",
+                c.caseId,start,end,limit);
+    }
+    private String labels(String snapshot,String encoded) {
+        if(encoded==null) return "";
+        List<String> labels=new ArrayList<>();
+        try {
+            for(var id:json.readTree(encoded)) {
+                labels.addAll(db.queryForList("""
+                        SELECT r.display_name FROM review_m0_requirement_revision r JOIN review_m0_checklist_snapshot k
+                        ON k.checklist_revision_id=r.checklist_revision_id WHERE k.checklist_snapshot_id=? AND r.requirement_id=?
+                        """,String.class,snapshot,id.asText()));
+            }
+        } catch(com.fasterxml.jackson.core.JsonProcessingException e) { throw new IllegalStateException(e); }
+        return String.join("、",labels);
+    }
+    private Item unavailable(long seq) {
+        return new Item(seq,"UNAVAILABLE","依据不可访问。","请核对来源权限。",null,null,null,null);
+    }
+    private Item render(Context c,Map<String,Object> event) {
+        long seq=((Number)event.get("seq")).longValue();
+        String action=(String)event.get("action"), object=(String)event.get("object_id");
+        var source=db.queryForMap("SELECT * FROM review_m0_submission_source WHERE case_id=? AND source_id=?",c.caseId,event.get("source_id"));
+        try {
+            var live=files.getOwnedFile(c.owner,(String)source.get("file_id"));
+            if(!live.available() || !Objects.equals(live.contentDigest(),source.get("file_digest"))
+                    || !Objects.equals(live.storageVersion(),source.get("storage_version"))) return unavailable(seq);
+        } catch(OwnedFileAccessException unavailable) { return unavailable(seq); }
+        var snapshot=(String)event.get("snapshot_id");
+        String old=labels(snapshot,(String)event.get("previous_uses"));
+        String fresh=labels(snapshot,(String)event.get("confirmed_uses"));
+        String history=switch(action) {
+            case "CONFIRM" -> "首次确认用途："+fresh;
+            case "RECONFIRM" -> "重新确认用途："+fresh;
+            case "CHANGE" -> "改用途："+old+" → "+fresh;
+            case "RELEASE" -> "解除用途："+old;
+            case "WITHDRAW" -> "撤回材料来源";
+            default -> throw new IllegalStateException("Unknown case event");
+        };
+        history=source.get("original_file_name_snapshot")+" · "+history;
+        String current="来源已撤回。", assignment=null;
+        if(!"REMOVED".equals(source.get("status"))) {
+            var facts=memory.facts(c.owner,c.caseId,c.conversation).stream().filter(f->object.equals(f.materialId())).toList();
+            current=facts.isEmpty()?"当前无可核验的确认用途。":"当前用途："+String.join("、",facts.stream().map(CaseMemoryService.Fact::requirement).toList());
+            if(!facts.isEmpty()) assignment=facts.get(0).assignmentId();
+        }
+        return new Item(seq,action,history,current,assignment,null,null,null);
+    }
+}
