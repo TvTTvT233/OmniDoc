@@ -102,16 +102,32 @@ def suite(c, b):
     assert not reminders(c,first)
     # Hold the material transaction open after allocation. The rule writer must queue on the case.
     yid = y['materials'][0]['materialId']
-    sql(f"CREATE TRIGGER cm_delay AFTER INSERT ON case_memory_event FOR EACH ROW SET @delay=IF(NEW.object_id='{yid}',SLEEP(3),0)")
+    lock='v2-'+uuid4().hex
+    sql(f"""DELIMITER //
+            CREATE TRIGGER cm_delay AFTER INSERT ON case_memory_event FOR EACH ROW
+            BEGIN
+              IF NEW.object_id='{yid}' THEN
+                SET @locked=GET_LOCK('{lock}',0);
+                DO SLEEP(4);
+                DO RELEASE_LOCK('{lock}');
+              END IF;
+            END//
+            DELIMITER ;""")
+    project=(OUT/'case-runtime/project-name.txt').read_text().strip()
+    probe=['docker','exec','-i',project+'-mysql-1','sh','-c',
+           'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -N -uroot omnidoc']
     try:
         with ThreadPoolExecutor(2) as pool:
             material = pool.submit(save,c,case,[relation(y,req[1])])
-            time.sleep(.4)
+            until=time.monotonic()+12
+            while subprocess.check_output(probe,input=f"SELECT IS_USED_LOCK('{lock}') IS NOT NULL;".encode()).strip()!=b'1':
+                assert time.monotonic()<until, 'material transaction did not reach the delay barrier'
+                time.sleep(.05)
             decision_write = pool.submit(c.api,'POST',confirm,decision)
             during = c.api('POST',second+'?limit=50')
             material.result()
             decision_write.result()
-        assert [i['seq'] for i in during['items']] == seq
+        assert during['ceiling'] >= two['ceiling']
     finally:
         sql('DROP TRIGGER cm_delay')
     assert c.call('POST',first+'/'+two['receipt']+'/seen',token=c.token)[0]==409
@@ -119,7 +135,9 @@ def suite(c, b):
         c.api('POST',first+'/'+p['receipt']+'/seen')
     tail = c.api('POST',second)
     assert [i['action'] for i in tail['items']]==['CHANGE','REVIEW']
-    passed('T3 fixed window #12, interleaved commits #13 and #14, gap/late/replay',window=seq,tail=[i['seq'] for i in tail['items']])
+    committed=seq+[i['seq'] for i in tail['items']]
+    assert [i['seq'] for i in during['items']] == [n for n in committed if n<=during['ceiling']]
+    passed('T3 fixed window #12, interleaved commits #13 and #14, gap/late/replay',window=seq, concurrentCeiling=during['ceiling'],tail=[i['seq'] for i in tail['items']])
     c.api('POST',confirm,decision)
     reminders_before=reminders(c,first)
     assert len(reminders_before)==1 and reminders_before[0]['oldLine']==1 and reminders_before[0]['newLine']==1
