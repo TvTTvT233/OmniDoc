@@ -4,6 +4,7 @@ import json
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
 
 from case_memory_flow import Client, ROOT, attach, evidence, pdf, relation, save, session, setup, sql
 from rule_impact_flow import API, analyze, bind, notice
@@ -40,13 +41,20 @@ def explain(c, path, page, ordinal=2):
 
 def suite(c, b):
     case, req = setup(c, 'v2-alpha')
-    other, _ = setup(c, 'v2-beta')
-    third, _ = setup(b, 'v2-gamma')
+    other, other_req = setup(c, 'v2-beta')
+    third, third_req = setup(b, 'v2-gamma')
     first, second, elsewhere, stranger = review(c, case), review(c, case), review(c, other), review(b, third)
     sql(f"UPDATE review_m0_case SET created_at='2020-01-01' WHERE case_id='{other.rsplit('/',1)[1]}'")
     assert '旧案例' in c.api('POST',elsewhere)['coverage']
     empty = c.api('POST', first)
     assert not empty['items'] and empty['coverage']
+    save(c,other,[relation(attach(c,other,'beta-version'),other_req[0])])
+    save(b,third,[relation(attach(b,third,'gamma-version'),third_req[0])])
+    other_page=c.api('POST',elsewhere)
+    third_page=b.api('POST',stranger)
+    assert len(other_page['items'])==len(third_page['items'])==1
+    b.api('POST',stranger+'/'+third_page['receipt']+'/seen')
+    assert not b.api('POST',stranger)['items']
     x, y = attach(c, case, 'version-x'), attach(c, case, 'version-y')
     assert x['fileId'] != y['fileId']
     passed('T1 actors, sessions, distinct same-name files, initial coverage')
@@ -114,10 +122,20 @@ def suite(c, b):
     assert len(reminders_before)==1 and reminders_before[0]['oldLine']==1 and reminders_before[0]['newLine']==1
     assert all(v in reminders_before[0]['history'] for v in ['1份','2份'])
     assert reminders(c,elsewhere)[0]['action']=='VERIFY_LINK'
+    assert c.api('POST',elsewhere)['items'][0]['seq']==other_page['items'][0]['seq']
+    assert not b.api('POST',stranger)['items']
     assert not reminders(b,stranger)
     assert '撤回' in explain(c,first,one)['answer'] and '改用途' in explain(c,first,one)['answer']
     assert explain(c,second,tail)['item']['action']=='REVIEW'
-    assert '请先' in c.api('GET',review(c,case)+'/explain?ordinal=2')['answer']
+    new_session=review(c,case)
+    assert '请先' in c.api('GET',new_session+'/explain?ordinal=2')['answer']
+    def chat(task):
+        return c.api('POST','/api/ai/agent/execute',dict(task=task,conversationId=new_session.split('/')[-2],
+                                                         clientRequestId=uuid4().hex))
+    assert '请先' in chat('第二项为什么')['answer']
+    assert chat('上次查看后变了什么')['page']['items']==tail['items']
+    assert chat('第二项为什么')['item']==tail['items'][1]
+    assert '请先' in chat('第一项还是第二项')['answer']
     passed('T4 confirmed, anchored, idempotent rule and uncertain scope')
     passed('T5 original ordinal, withdrawn source, independent lists, clarification')
     ev=tail['items'][0]['assignmentId']
@@ -141,7 +159,7 @@ def verify_restart(c,path,tail,reminders_before):
     assert explain(c,path,tail)['item']==tail['items'][1]
     item=tail['items'][1]
     body=dict(conversationId=path.split('/')[-2],task='刚才第二项为什么',context=dict(caseReviewReceipt=tail['receipt']),
-              clientRequestId=__import__('uuid').uuid4().hex)
+              clientRequestId=uuid4().hex)
     assert c.api('POST','/api/ai/agent/execute',body)['item']['analysisId']==item['analysisId']
     doc=c.api('GET',API+'/'+item['analysisId'])['analysis']['versions']['documentId']
     c.api('DELETE','/api/documents/'+doc)
