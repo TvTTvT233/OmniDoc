@@ -4,7 +4,6 @@ import json
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 from case_memory_flow import Client, ROOT, attach, evidence, pdf, relation, save, session, setup, sql
 from rule_impact_flow import API, analyze, bind, notice
@@ -138,6 +137,35 @@ def verify_restart(c,path,tail,reminders_before):
     c.api('POST',path+'/'+tail['receipt']+'/seen')
     assert not c.api('POST',path)['items'] and reminders(c,path)==reminders_before
     assert explain(c,path,tail)['item']==tail['items'][1]
+    item=tail['items'][1]
+    doc=c.api('GET',API+'/'+item['analysisId'])['analysis']['versions']['documentId']
+    c.api('DELETE','/api/documents/'+doc)
+    assert reminders(c,path)==[]
+    redacted=explain(c,path,tail)['item']
+    assert redacted['action']=='UNAVAILABLE' and not redacted['analysisId'] and '简报' not in str(redacted)
+    passed('T6 revoked notice removes reminder and denies old clause reference')
+
+
+def negative_rules(c):
+    base,_=setup(c,'v2-retain')
+    other,_=setup(c,'v2-other-notice')
+    matched=review(c,base)
+    foreign=review(c,other)
+    original='须提交成绩单\n须提供项目简报（1份）'
+    updated='成绩单为必交材料\n须提供项目简报（2份）'
+    unrelated,_=notice(c,'同名通知',original,updated)
+    bind(c,analyze(c,unrelated),other.rsplit('/',1)[1],[1,2],False)
+    doc,_=notice(c,'同名通知',original,updated)
+    analysis=bind(c,analyze(c,doc),base.rsplit('/',1)[1],[1,2],False)
+    changes=analysis['preview']['changes']
+    assert {r['kind'] for r in changes}=={'WORDING','MATERIAL'}
+    rows=[dict(r,kind='REJECT') if r['kind']=='MATERIAL' else r for r in changes]
+    result=c.api('POST',API+'/'+analysis['id']+'/confirm',dict(expectedRevision=analysis['revision'],changes=rows))
+    impacts={i['caseId']:i['status'] for i in result['analysis']['confirmed']['impacts']}
+    assert impacts[base.rsplit('/',1)[1]]=='RETAIN' and other.rsplit('/',1)[1] not in impacts
+    assert not reminders(c,matched) and not reminders(c,foreign)
+    assert not c.api('POST',matched)['items'] and not c.api('POST',foreign)['items']
+    passed('T4 wording, rejection, identically named foreign notice have zero review events')
 
 
 def browser_flow(c):
@@ -192,6 +220,7 @@ if __name__=='__main__':
     c.register()
     b.register()
     check=suite(c,b)
+    negative_rules(b)
     browser_flow(c)
     proof=OUT/'v2-restart.json'
     subprocess.run(['pwsh','-File',str(ROOT/'scripts/evals/CaseMemoryRuntime.ps1'),'-Action','RestartAi',
