@@ -10,6 +10,7 @@
     </div>
     <section v-if="session" aria-label="案例变更">
       <h3>案例变更</h3>
+      <label><input type="checkbox" v-model="reverse" /> 本页按从新到旧展示</label>
       <button :disabled="busy" @click="run(() => recap())">回顾未读变更</button>
       <template v-if="page">
         <p>{{ page.coverage }}</p>
@@ -59,11 +60,11 @@ defineEmits(['confirm','review'])
 const route = useRoute(), router = useRouter()
 const sessions = ref([]), session = ref(''), facts = ref([]), answer = ref(''), error = ref(''), busy = ref(false)
 const question = ref('哪些材料已被我确认为哪项要求的依据？')
-const page = ref(null), reminders = ref([]), marked = ref(false), detail = ref(null)
+const reverse = ref(false), page = ref(null), reminders = ref([]), marked = ref(false), detail = ref(null)
 const receiptKey = () => 'case-review-page/' + props.caseId + '/' + session.value
 const ruleLink = item => ({path:'/rule-impact',query:{analysis:item.analysisId,old:item.oldLine,new:item.newLine}})
 async function recap(after) {
-  const result = await api.timeline(props.caseId,session.value,after)
+  const result = await api.timeline(props.caseId,session.value,after,reverse.value)
   page.value = result
   sessionStorage.setItem(receiptKey(),result.receipt)
   marked.value = false

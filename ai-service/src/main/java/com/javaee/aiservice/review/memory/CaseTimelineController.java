@@ -17,8 +17,9 @@ public class CaseTimelineController {
     }
     @PostMapping
     public CaseTimeline.Window page(@PathVariable String caseId,@PathVariable String conversation,@RequestHeader("Authorization") String token,
-                                    @RequestParam(required=false) String after,@RequestParam(defaultValue="10") int limit) {
-        return service.page(context(caseId,conversation,token),after,limit);
+                                    @RequestParam(required=false) String after,@RequestParam(defaultValue="10") int limit,
+                                    @RequestParam(defaultValue="false") boolean reverse) {
+        return service.page(context(caseId,conversation,token),after,limit,reverse);
     }
     @PostMapping("/{receipt}/seen")
     public Map<String,Long> seen(@PathVariable String caseId,@PathVariable String conversation,@RequestHeader("Authorization") String token,

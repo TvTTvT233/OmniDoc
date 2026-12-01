@@ -82,6 +82,10 @@ def suite(c, b):
     assert len(one['items'])==5 and len(two['items'])==7 and two['last']==one['ceiling']
     seq = [i['seq'] for i in one['items']+two['items']]
     assert seq == sorted(set(seq))
+    reversed_page = c.api('POST',second+'?limit=5&reverse=true')
+    assert [i['seq'] for i in reversed_page['items']] == list(reversed(seq[:5]))
+    assert explain(c,second,reversed_page)['item']['seq']==seq[3]
+    assert explain(c,first,one)['item']['seq']==seq[1]
     confirm, decision = rule(c,case.rsplit('/',1)[1])
     assert not reminders(c,first)
     # Hold the material transaction open after allocation. The rule writer must queue on the case.

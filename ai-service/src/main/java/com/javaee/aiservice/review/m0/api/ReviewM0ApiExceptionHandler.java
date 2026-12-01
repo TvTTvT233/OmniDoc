@@ -25,7 +25,8 @@ import java.util.Map;
 import static com.javaee.aiservice.review.m0.api.ReviewM0ApiDtos.ErrorResponse;
 
 @Order(Ordered.HIGHEST_PRECEDENCE)
-@RestControllerAdvice(assignableTypes = {ReviewM0Controller.class, com.javaee.aiservice.review.memory.CaseMemoryController.class})
+@RestControllerAdvice(assignableTypes = {ReviewM0Controller.class, com.javaee.aiservice.review.memory.CaseMemoryController.class,
+        com.javaee.aiservice.review.memory.CaseTimelineController.class})
 public final class ReviewM0ApiExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ReviewM0ApiExceptionHandler.class);

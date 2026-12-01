@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS case_memory_page (
  start_seq BIGINT NOT NULL,
  last_seq BIGINT NOT NULL,
  ceiling BIGINT NOT NULL,
+ reverse_page BOOLEAN NOT NULL DEFAULT FALSE,
  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
  FOREIGN KEY (conversation_id) REFERENCES case_memory_conversation(conversation_id) ON DELETE CASCADE
 );

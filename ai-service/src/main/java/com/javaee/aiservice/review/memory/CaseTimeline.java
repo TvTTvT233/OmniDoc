@@ -6,8 +6,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
-import org.springframework.http.HttpStatus;
+import com.javaee.aiservice.review.m0.model.ReviewM0Exception;
+import com.javaee.aiservice.review.m0.model.ReviewM0ErrorCode;
 import java.util.*;
 import static com.javaee.aiservice.review.memory.CaseMemoryService.missing;
 
@@ -18,7 +18,7 @@ public class CaseTimeline {
     public record Item(long seq,String action,String history,String current,String assignmentId,String analysisId,
                        Integer oldLine,Integer newLine) {}
     public record Window(String receipt,long start,long last,long ceiling,List<Item> items,String coverage) {}
-    private record Bounds(long start,long last,long ceiling) {}
+    private record Bounds(long start,long last,long ceiling,boolean reverse) {}
     private final JdbcTemplate db;
     private final CaseMemoryService memory;
     private final ReviewM0FileAccess files;
@@ -36,8 +36,8 @@ public class CaseTimeline {
 
     private Bounds bounds(Context c,String receipt) {
         return db.query("""
-                SELECT start_seq,last_seq,ceiling FROM case_memory_page WHERE receipt=? AND conversation_id=?
-                """,(r,n)->new Bounds(r.getLong(1),r.getLong(2),r.getLong(3)),receipt,c.conversation)
+                SELECT start_seq,last_seq,ceiling,reverse_page FROM case_memory_page WHERE receipt=? AND conversation_id=?
+                """,(r,n)->new Bounds(r.getLong(1),r.getLong(2),r.getLong(3),r.getBoolean(4)),receipt,c.conversation)
                 .stream().findFirst().orElseThrow(CaseMemoryService::missing);
     }
 
@@ -47,23 +47,24 @@ public class CaseTimeline {
     }
 
     @Transactional
-    public Window page(Context c,String after,int limit) {
+    public Window page(Context c,String after,int limit,boolean reverse) {
         authorize(c);
-        if (limit<1 || limit>50) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        if (limit<1 || limit>50) throw new ReviewM0Exception(ReviewM0ErrorCode.REVIEW_M0_REQUEST_INVALID,"Invalid page size");
         long start, ceiling;
         if (after==null) {
             start=seen(c);
             ceiling=db.queryForObject("SELECT COALESCE(MAX(seq),0) FROM case_memory_event WHERE case_id=?",Long.class,c.caseId);
         } else {
             var prev=bounds(c,after);
-            start=prev.last; ceiling=prev.ceiling;
+            start=prev.last; ceiling=prev.ceiling; reverse=prev.reverse;
         }
         var events=rows(c,start,ceiling,limit);
-        var items=events.stream().map(row->render(c,row)).toList();
+        var items=new ArrayList<>(events.stream().map(row->render(c,row)).toList());
         long last=items.isEmpty()?start:items.get(items.size()-1).seq;
         String id=UUID.randomUUID().toString();
-        db.update("INSERT INTO case_memory_page(receipt,conversation_id,start_seq,last_seq,ceiling) VALUES(?,?,?,?,?)",
-                id,c.conversation,start,last,ceiling);
+        db.update("INSERT INTO case_memory_page(receipt,conversation_id,start_seq,last_seq,ceiling,reverse_page) VALUES(?,?,?,?,?,?)",
+                id,c.conversation,start,last,ceiling,reverse);
+        if(reverse) Collections.reverse(items);
         String first=db.queryForObject("SELECT MIN(created_at) FROM case_memory_event WHERE case_id=?",String.class,c.caseId);
         return new Window(id,start,last,ceiling,items,first==null?"尚无已记录的变更；旧案例可查看当前材料用途。":"首条可核验记录："+first);
     }
@@ -76,7 +77,7 @@ public class CaseTimeline {
         authorize(c);
         var page=bounds(c,receipt);
         long seen=seen(c);
-        if(seen<page.start) throw new ResponseStatusException(HttpStatus.CONFLICT,"请先确认上一页");
+        if(seen<page.start) throw new ReviewM0Exception(ReviewM0ErrorCode.REVIEW_M0_VERSION_CONFLICT,"请先确认上一页");
         if(seen<page.last)
             db.update("""
                     INSERT INTO case_memory_read_position(case_id,user_id,seen) VALUES(?,?,?)
@@ -92,7 +93,8 @@ public class CaseTimeline {
                 """,String.class,c.conversation).stream().findFirst().orElse(null);
         if(receipt==null || ordinal<1 || ordinal>50) return Optional.empty();
         var b=bounds(c,receipt);
-        var items=rows(c,b.start,b.last,ordinal);
+        var items=rows(c,b.start,b.last,50);
+        if(b.reverse) Collections.reverse(items);
         return items.size()<ordinal ? Optional.empty() : Optional.of(render(c,items.get(ordinal-1)));
     }
 
