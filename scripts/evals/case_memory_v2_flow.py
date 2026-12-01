@@ -57,7 +57,10 @@ def suite(c, b):
     assert not b.api('POST',stranger)['items']
     x, y = attach(c, case, 'version-x'), attach(c, case, 'version-y')
     assert x['fileId'] != y['fileId']
-    passed('T1 actors, sessions, distinct same-name files, initial coverage')
+    passed('T1 actors, sessions, distinct same-name files, initial coverage',
+           cases=[case,other,third], sessions=[first,second,elsewhere,stranger],
+           files=[dict(fileId=f['fileId'],materialId=f['materials'][0]['materialId'],sourceId=f['sourceId'])
+                  for f in (x,y)], coverage=empty['coverage'])
     mid = x['materials'][0]['materialId']
     body = dict(expectedAssignmentRevision=0, assignments=[relation(x, req[0])])
     # Inject a failure after event insertion inside the real business transaction.
@@ -136,8 +139,8 @@ def suite(c, b):
     assert chat('上次查看后变了什么')['page']['items']==tail['items']
     assert chat('第二项为什么')['item']==tail['items'][1]
     assert '请先' in chat('第一项还是第二项')['answer']
-    passed('T4 confirmed, anchored, idempotent rule and uncertain scope')
-    passed('T5 original ordinal, withdrawn source, independent lists, clarification')
+    passed('T4 confirmed, anchored, idempotent rule and uncertain scope',reminder=reminders_before[0])
+    passed('T5 original ordinal, withdrawn source, independent lists, clarification',historical=explain(c,first,one)['item'], reversedItem=explain(c,second,reversed_page)['item'])
     ev=tail['items'][0]['assignmentId']
     assert evidence(c,second.replace('/timeline','/evidence/')+ev)==pdf('version-y')
     for client, path in [(b,first),(c,first.replace(case,other)),(c,stranger)]:
@@ -148,7 +151,7 @@ def suite(c, b):
     restricted=explain(c,second,tail,1)['item']
     assert restricted['action']=='UNAVAILABLE' and not restricted['assignmentId'] and 'transcript' not in str(restricted)
     assert c.call('GET',second.replace('/timeline','/evidence/')+ev,token=c.token)[0]==404
-    passed('T6 case/user/session isolation, downgrade and evidence denial')
+    passed('T6 case/user/session isolation, downgrade and evidence denial',redacted=restricted)
     return lambda: verify_restart(c,second,tail,reminders_before)
 
 
