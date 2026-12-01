@@ -28,6 +28,9 @@ public class ImpactService {
     public record CaseLink(String caseId, String title, int revision, String relation, Scope scope) {}
     public record Analysis(String id, Versions versions, int revision, Preview preview, Confirmed confirmed) {}
     public record View(Analysis analysis, List<CaseLink> cases) {}
+    public record Confirmation(String actor,String analysisId,int revision,List<Impact> impacts) {}
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationEventPublisher events;
     private final JdbcTemplate db;
     private final ObjectMapper mapper;
     private final NoticeVersions versions;
@@ -127,6 +130,7 @@ public class ImpactService {
                 .map(c -> impact(c, decision.changes())).toList();
         var confirmed = new Confirmed(decision.changes(), impacts);
         db.update("UPDATE rule_impact_analysis SET revision=revision+1,confirmed_json=? WHERE analysis_id=?", encode(confirmed), id);
+        events.publishEvent(new Confirmation(owner,id,a.revision()+1,impacts));
         return new View(new Analysis(id, a.versions(), a.revision()+1, a.preview(), confirmed), bindings);
     }
     static Impact impact(CaseLink c, List<Change> changes) {

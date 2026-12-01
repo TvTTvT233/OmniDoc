@@ -22,9 +22,11 @@ public class CaseTimeline {
     private final JdbcTemplate db;
     private final CaseMemoryService memory;
     private final ReviewM0FileAccess files;
+    private final com.javaee.aiservice.review.impact.ImpactService impacts;
     private final ObjectMapper json;
 
-    public CaseTimeline(JdbcTemplate db, CaseMemoryService memory, ReviewM0FileAccess files,ObjectMapper json) {
+    public CaseTimeline(JdbcTemplate db, CaseMemoryService memory, ReviewM0FileAccess files,ObjectMapper json,com.javaee.aiservice.review.impact.ImpactService impacts) {
+        this.impacts=impacts;
         this.db=db; this.memory=memory; this.files=files; this.json=json;
     }
 
@@ -108,12 +110,41 @@ public class CaseTimeline {
         } catch(com.fasterxml.jackson.core.JsonProcessingException e) { throw new IllegalStateException(e); }
         return String.join("、",labels);
     }
+    public List<Item> reminders(Context c) {
+        authorize(c);
+        // Includes confirmed analyses from before timeline coverage began.
+        var ids=db.queryForList("""
+                SELECT analysis_id FROM rule_impact_analysis WHERE owner_id=? AND
+                JSON_CONTAINS(confirmed_json,JSON_OBJECT('caseId',?),'$.impacts')
+                ORDER BY created_at,analysis_id
+                """,String.class,c.owner,c.caseId);
+        return ids.stream().map(id->rule(c,0,id)).filter(Objects::nonNull)
+                .filter(i->i.analysisId()!=null).toList();
+    }
+
+    private Item rule(Context c,long seq,String id) {
+        try {
+            var analysis=impacts.read(c.owner,c.token,id).analysis();
+            var impact=analysis.confirmed().impacts().stream().filter(i->c.caseId.equals(i.caseId())).findFirst().orElseThrow();
+            if("RETAIN".equals(impact.status())) return null;
+            var reason=impact.reasons().stream().filter(change->!change.kind().name().equals("WORDING")).findFirst();
+            Integer old=reason.map(r->r.oldLine()).orElse(null), fresh=reason.map(r->r.newLine()).orElse(null);
+            String before=analysis.preview().oldLines().stream().filter(l->Objects.equals(old,l.number())).map(l->l.text()).findFirst().orElse("无对应条款");
+            String after=analysis.preview().newLines().stream().filter(l->Objects.equals(fresh,l.number())).map(l->l.text()).findFirst().orElse("无对应条款");
+            String versions="通知 v"+analysis.versions().oldVersion()+" → v"+analysis.versions().newVersion();
+            boolean review="REVIEW".equals(impact.status());
+            return new Item(seq,impact.status(),review?versions+" · 规则变化："+before+" → "+after:versions,
+                    review?"已确认规则影响：待复核。":"通知适用范围待确认。",null,id,old,fresh);
+        } catch(com.javaee.aiservice.rag.SegmentReadException denied) { return unavailable(seq); }
+    }
+
     private Item unavailable(long seq) {
         return new Item(seq,"UNAVAILABLE","依据不可访问。","请核对来源权限。",null,null,null,null);
     }
     private Item render(Context c,Map<String,Object> event) {
         long seq=((Number)event.get("seq")).longValue();
         String action=(String)event.get("action"), object=(String)event.get("object_id");
+        if ("REVIEW".equals(action) || "VERIFY_LINK".equals(action)) return rule(c,seq,object);
         var source=db.queryForMap("SELECT * FROM review_m0_submission_source WHERE case_id=? AND source_id=?",c.caseId,event.get("source_id"));
         try {
             var live=files.getOwnedFile(c.owner,(String)source.get("file_id"));

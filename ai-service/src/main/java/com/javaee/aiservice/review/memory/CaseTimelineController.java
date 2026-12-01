@@ -25,6 +25,10 @@ public class CaseTimelineController {
                                 @PathVariable String receipt) {
         return Map.of("seen",service.acknowledge(context(caseId,conversation,token),receipt));
     }
+    @GetMapping("/reminders")
+    public List<CaseTimeline.Item> reminders(@PathVariable String caseId,@PathVariable String conversation,@RequestHeader("Authorization") String token) {
+        return service.reminders(context(caseId,conversation,token));
+    }
     @GetMapping("/explain")
     public Map<String,Object> explain(@PathVariable String caseId,@PathVariable String conversation,@RequestHeader("Authorization") String token,
                                       @RequestParam(required=false) String receipt,@RequestParam int ordinal) {

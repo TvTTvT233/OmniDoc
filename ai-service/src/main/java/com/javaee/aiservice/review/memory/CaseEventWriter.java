@@ -54,6 +54,18 @@ public class CaseEventWriter {
     }
 
     @EventListener
+    public void record(com.javaee.aiservice.review.impact.ImpactService.Confirmation decision) {
+        // ImpactService enumerates cases by ID. Take the same lock as material writers before allocating sequence.
+        for(var impact : decision.impacts()) {
+            if ("RETAIN".equals(impact.status())) continue;
+            if(db.queryForList("SELECT case_id FROM review_m0_case WHERE case_id=? AND user_id=? FOR UPDATE",
+                    String.class,impact.caseId(),decision.actor()).isEmpty()) continue;
+            db.update("INSERT INTO case_memory_event(case_id,actor,action,object_id,revision) VALUES(?,?,?,?,?)",
+                    impact.caseId(),decision.actor(),impact.status(),decision.analysisId(),decision.revision());
+        }
+    }
+
+    @EventListener
     public void record(SourceRemoved event) {
         var source = event.source();
         db.update("INSERT INTO case_memory_event(case_id,actor,action,object_id,source_id,revision) VALUES(?,?,'WITHDRAW',?,?,?)",
