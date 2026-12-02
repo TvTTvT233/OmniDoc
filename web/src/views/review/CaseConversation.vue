@@ -110,7 +110,7 @@ async function create() {
   await open(conversationId)
 }
 async function ask() {
-  if (/第.+[项条]/.test(question.value)) {
+  if (/(?:第[\s\S]+|(?:倒数|最后|[上下前后这那])\s*[0-9一二两三四五六七八九十几]*\s*)[项条]/.test(question.value)) {
     const result = await api.ask(session.value, question.value, sessionStorage.getItem(receiptKey()))
     detail.value = result.item
     answer.value = result.answer

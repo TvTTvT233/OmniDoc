@@ -1,4 +1,5 @@
 """Isolated loopback/MySQL/Edge V2 acceptance. Only synthetic actors and materials."""
+import argparse
 import base64
 import json
 import subprocess
@@ -37,6 +38,31 @@ def rule(c, case):
 
 def explain(c, path, page, ordinal=2):
     return c.api('GET', path+'/explain?ordinal='+str(ordinal)+'&receipt='+page['receipt'])
+
+
+def ordinal_receipts(c):
+    base, requirements = setup(c, 'T5-ordinal')
+    source = attach(c, base, 'T5-ordinal-proof')
+    conversation = session(c, base)
+    timeline = base+'/conversations/'+conversation+'/timeline'
+    for index in [0,1,0,1]:
+        save(c,base,[relation(source,requirements[index])])
+    forward = c.api('POST',timeline+'?limit=4')
+    reverse = c.api('POST',timeline+'?limit=4&reverse=true')
+    original = [item['seq'] for item in forward['items']]
+    assert len(set(original)) == 4 and original == sorted(original)
+    assert [item['seq'] for item in reverse['items']] == original[::-1]
+    save(c,base,[relation(source,requirements[0])])
+    for page in (forward,reverse):
+        def ask(question):
+            return c.api('POST','/api/ai/agent/execute',dict(task=question,conversationId=conversation,
+                         context=dict(caseReviewReceipt=page['receipt']),clientRequestId=uuid4().hex))
+        for question, index in [('刚才第二项为什么？',1),('刚才倒数第二项为什么？',-2)]:
+            assert ask(question)['item']['seq'] == page['items'][index]['seq']
+        for question in ['不是第二项','第二项的下一项为什么','除了第二项以外的那项','第一项还是第二项','倒数第五项']:
+            response = ask(question)
+            assert 'item' not in response and '请先' in response['answer']
+    passed('T5 Agent receipt with forward, from-end and ambiguous references',displayed=original)
 
 
 def suite(c, b):
@@ -262,8 +288,14 @@ def browser_flow(c):
 
 
 if __name__=='__main__':
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--ordinal-only',action='store_true',help='Run only the T5 Agent receipt regression')
+    args=parser.parse_args()
     c,b=(Client('http://127.0.0.1:19080') for _ in range(2))
     c.register()
+    ordinal_receipts(c)
+    if args.ordinal_only:
+        raise SystemExit(0)
     b.register()
     check=suite(c,b)
     negative_rules(b)

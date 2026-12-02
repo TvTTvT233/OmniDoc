@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.javaee.aiservice.review.m0.model.ReviewM0Exception;
 import com.javaee.aiservice.review.m0.model.ReviewM0ErrorCode;
 import java.util.*;
+import java.util.regex.Pattern;
 import static com.javaee.aiservice.review.memory.CaseMemoryService.missing;
 
 @Service
@@ -91,24 +92,37 @@ public class CaseTimeline {
         return Math.max(seen,page.last);
     }
 
-    static int ordinal(String question) {
-        if(question.indexOf('第')!=question.lastIndexOf('第')) return 0;
-        var match=java.util.regex.Pattern.compile("第\\s*([一二三四五六七八九十]|[0-9]{1,2})\\s*[项条]").matcher(question);
-        if(!match.find()) return 0;
-        String n=match.group(1);
-        return Character.isDigit(n.charAt(0))?Integer.parseInt(n):"一二三四五六七八九十".indexOf(n)+1;
+    // Match the whole question so qualifiers outside the reference cannot silently change its meaning.
+    private static final Pattern ITEM_QUESTION = Pattern.compile(
+            "(?:请问\\s*)?(?:(?:刚才|刚刚|本页|这页)(?:展示的|列出的|的)?\\s*)?"
+            + "(?<fromEnd>倒数\\s*)?第\\s*(?<rank>[一二三四五六七八九十]|[1-9][0-9]?)\\s*[项条]"
+            + "\\s*(?:为什么(?:需要复核|要复核)?|为何(?:需要复核|要复核)?|是什么|怎么回事)?[呢吗]?[？?。！!]*");
+
+    public Optional<Item> explain(Context c,String receipt,String question) {
+        var match=ITEM_QUESTION.matcher(question.strip());
+        if (!match.matches()) return explain(c,receipt,0);
+        String n=match.group("rank");
+        int rank=Character.isDigit(n.charAt(0)) ? Integer.parseInt(n) : "一二三四五六七八九十".indexOf(n)+1;
+        return explain(c,receipt,rank,match.group("fromEnd")!=null);
     }
 
     public Optional<Item> explain(Context c,String receipt,int ordinal) {
+        return explain(c,receipt,ordinal,false);
+    }
+
+    private Optional<Item> explain(Context c,String receipt,int ordinal,boolean fromEnd) {
         authorize(c);
+        if (ordinal<1 || ordinal>50) return Optional.empty();
         if(receipt==null) receipt=db.queryForList("""
                 SELECT receipt FROM case_memory_page WHERE conversation_id=? ORDER BY created_at DESC,receipt DESC LIMIT 1
                 """,String.class,c.conversation).stream().findFirst().orElse(null);
-        if(receipt==null || ordinal<1 || ordinal>50) return Optional.empty();
+        if(receipt==null) return Optional.empty();
         var b=bounds(c,receipt);
         var items=rows(c,b.start,b.last,50);
         if(b.reverse) Collections.reverse(items);
-        return items.size()<ordinal ? Optional.empty() : Optional.of(render(c,items.get(ordinal-1)));
+        if (ordinal>items.size()) return Optional.empty();
+        int index=fromEnd ? items.size()-ordinal : ordinal-1;
+        return Optional.of(render(c,items.get(index)));
     }
 
     private List<Map<String,Object>> rows(Context c,long start,long end,int limit) {

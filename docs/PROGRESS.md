@@ -1,5 +1,10 @@
 # OmniDoc 项目进展
 
+## 2026-12-02 案例回顾 T5 指代修复
+
+- 独立验收在 08324b8 发现四项回执中“倒数第二项”误取正数第二项。现在先按回执恢复当页展示顺序，再从指定方向计数。完整问句中的否定、排除、多目标和未支持的相对描述进入澄清。
+- 独立工作树使用 H2 与受控服务依赖，通过 CaseMemoryAnswer.reviewQuestion 运行 CaseRecallOrdinalTest，13 项通过，失败、错误与跳过均为 0。Vite 生产构建通过。新增真实 HTTP 专项命令 `python scripts/evals/case_memory_v2_flow.py --ordinal-only`，等待主对话重建新包后独立复验。
+
 ## 2026-12-01 案例级记忆 V2 本地候选
 
 - 从 24c9dc847d483e0d354dab5953ef024c4b5abd38 的独立克隆实现材料事务事件、已确认规则提醒、用户与案例共享阅读位置，以及按会话分页回执追问。现有案例工作台可进入原条款、材料证据和案例复审。数据契约见 docs/case-memory/V2.md，迁移、开关和复跑入口在 docs/case-memory/V2-RUNBOOK.md。

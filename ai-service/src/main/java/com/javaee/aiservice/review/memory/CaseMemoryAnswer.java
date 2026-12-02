@@ -45,7 +45,7 @@ public class CaseMemoryAnswer {
 
     public Optional<Map<String,Object>> reviewQuestion(String owner,String conversation,String question,String receipt) {
         if(conversation==null || question==null) return Optional.empty();
-        boolean ordinal=question.matches("(?s).*第.+[项条].*");
+        boolean ordinal=question.matches("(?s).*(?:第.+|(?:倒数|最后|[上下前后这那])\\s*[0-9一二两三四五六七八九十几]*\\s*)[项条].*");
         boolean recap=question.contains("回顾") || question.contains("上次查看后") || question.contains("未读变更");
         if(!ordinal && !recap) return Optional.empty();
         var binding=memory.binding(owner,conversation);
@@ -57,8 +57,8 @@ public class CaseMemoryAnswer {
         Map<String,Object> result=new LinkedHashMap<>(Map.of("conversationId",conversation,"status","success",
                 "facts",List.of(),"modelUsed",false));
         if(ordinal) {
-            var item=timeline.explain(context,receipt,CaseTimeline.ordinal(question));
-            result.put("answer",item.map(i->i.history()+"。"+i.current()).orElse("请先打开回顾并指定本页的条目。"));
+            var item=timeline.explain(context,receipt,question);
+            result.put("answer",item.map(i->i.history()+"。"+i.current()).orElse("请先核对回顾列表，再指定本页的一项，例如“第二项”或“倒数第二项”。"));
             item.ifPresent(i->result.put("item",i));
         } else {
             var page=timeline.page(context,null,10,false);
