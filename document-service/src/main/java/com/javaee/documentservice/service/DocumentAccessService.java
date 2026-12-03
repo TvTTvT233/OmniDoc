@@ -62,13 +62,13 @@ public class DocumentAccessService {
 
     public void assertCanRead(Document document, Long userId) {
         if (!canAccess(document, userId, READ_ROLES)) {
-            throw new BusinessException("无权访问此文档");
+            throw new BusinessException(403, "无权访问此文档");
         }
     }
 
     public void assertCanWrite(Document document, Long userId) {
         if (!canAccess(document, userId, WRITE_ROLES)) {
-            throw new BusinessException("无权修改此文档");
+            throw new BusinessException(403, "无权修改此文档");
         }
     }
 

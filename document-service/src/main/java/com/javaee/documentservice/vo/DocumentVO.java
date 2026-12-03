@@ -17,6 +17,8 @@ public class DocumentVO {
 
     private String content;
 
+    private String importStatus;
+
     private String summary;
 
     private List<String> keywords;

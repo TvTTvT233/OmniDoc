@@ -75,13 +75,7 @@ public class DocumentParserUtil {
                 }
             };
         } catch (Exception e) {
-            log.error("解析文档失败: {}", fileName, e);
-            // 如果解析失败，尝试作为纯文本处理
-            try {
-                return new String(fileContent, StandardCharsets.UTF_8);
-            } catch (Exception ex) {
-                return "";
-            }
+            throw new IllegalArgumentException("文件解析失败", e);
         }
     }
 
@@ -220,8 +214,7 @@ public class DocumentParserUtil {
         try (ByteArrayInputStream bais = new ByteArrayInputStream(content)) {
             BufferedImage image = ImageIO.read(bais);
             if (image == null) {
-                log.warn("无法解析图片文件");
-                return "";
+                throw new IOException("无法解析图片文件");
             }
             
             ITesseract tesseract = new Tesseract();
@@ -235,8 +228,7 @@ public class DocumentParserUtil {
                 String result = tesseract.doOCR(image);
                 return result.trim();
             } catch (TesseractException e) {
-                log.error("OCR识别失败", e);
-                return "";
+                throw new IOException("OCR识别失败", e);
             }
         }
     }

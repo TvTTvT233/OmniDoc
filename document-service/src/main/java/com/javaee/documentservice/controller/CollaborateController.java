@@ -32,9 +32,6 @@ public class CollaborateController {
     @Autowired
     private CursorSyncHandler cursorSyncHandler;
 
-    @Autowired
-    private DocumentSnapshotService snapshotService;
-
     @MessageMapping("/collaborate/join")
     public void joinDocument(@Payload DocumentJoinMessage joinMessage, Principal principal) {
         String userId = extractUserId(principal);

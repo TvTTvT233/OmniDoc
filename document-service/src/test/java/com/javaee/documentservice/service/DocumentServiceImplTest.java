@@ -1,9 +1,11 @@
 package com.javaee.documentservice.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.javaee.common.exception.BusinessException;
 import com.javaee.documentservice.dto.DocumentCreateDTO;
 import com.javaee.documentservice.dto.DocumentUpdateDTO;
 import com.javaee.documentservice.entity.Document;
+import com.javaee.documentservice.entity.DocumentVersion;
 import com.javaee.documentservice.mapper.DocumentMapper;
 import com.javaee.documentservice.mapper.DocumentVersionMapper;
 import com.javaee.documentservice.service.impl.DocumentServiceImpl;
@@ -16,6 +18,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
@@ -48,7 +53,6 @@ class DocumentServiceImplTest {
     @Test
     void createStoresDocumentInUserBucketAndGrantsOwnerAccess() {
         when(documentContentService.getBucketName(7L)).thenReturn("user-7");
-        when(documentContentService.getObjectName("doc-1")).thenReturn("document-content/doc-1.txt");
         doAnswer(invocation -> {
             Document document = invocation.getArgument(0);
             document.setId("doc-1");
@@ -65,23 +69,23 @@ class DocumentServiceImplTest {
         ArgumentCaptor<Document> inserted = ArgumentCaptor.forClass(Document.class);
         verify(documentMapper).insert(inserted.capture());
         assertThat(inserted.getValue().getBucketName()).isEqualTo("user-7");
-        verify(documentMapper).updateById(any(Document.class));
+        verify(documentVersionMapper).insert(any(DocumentVersion.class));
         verify(documentAccessService).grantOwnerAccess("doc-1", "user-7", 7L);
         assertThat(vo.getBucketName()).isEqualTo("user-7");
-        assertThat(vo.getObjectName()).isEqualTo("document-content/doc-1.txt");
+        assertThat(vo.getObjectName()).isNull();
+        assertThat(vo.getImportStatus()).isEqualTo("NONE");
     }
 
     @Test
-    void collaboratorReadsContentFromDocumentBucket() {
+    void collaboratorReadsContentFromPublishedRevision() {
         Document document = document("doc-2", 1L, "team-bucket", "document-content/doc-2.txt");
         when(documentMapper.selectById("doc-2")).thenReturn(document);
         doNothing().when(documentAccessService).assertCanRead(document, 2L);
-        when(documentContentService.getContent("doc-2", "team-bucket")).thenReturn("shared text");
+        stubSnapshot("doc-2", "shared text");
 
         DocumentVO vo = documentService.getById("doc-2", 2L);
 
         verify(documentAccessService).assertCanRead(document, 2L);
-        verify(documentContentService).getContent("doc-2", "team-bucket");
         assertThat(vo.getContent()).isEqualTo("shared text");
         assertThat(vo.getBucketName()).isEqualTo("team-bucket");
     }
@@ -102,17 +106,80 @@ class DocumentServiceImplTest {
         Document document = document("doc-4", 1L, "owner-bucket", "document-content/doc-4.txt");
         when(documentMapper.selectById("doc-4")).thenReturn(document);
         doNothing().when(documentAccessService).assertCanWrite(document, 2L);
-        when(documentContentService.getContent("doc-4", "owner-bucket")).thenReturn("before");
+        stubSnapshot("doc-4", "before");
+        when(documentMapper.advanceVersion(document, 1)).thenReturn(1);
 
         DocumentUpdateDTO dto = new DocumentUpdateDTO();
+        dto.setBaseVersion(1);
         dto.setContent("");
 
         DocumentVO vo = documentService.update("doc-4", dto, 2L);
 
         verify(documentAccessService).assertCanWrite(document, 2L);
-        verify(documentContentService).updateContent("doc-4", "owner-bucket", "");
+        ArgumentCaptor<DocumentVersion> snapshot = ArgumentCaptor.forClass(DocumentVersion.class);
+        verify(documentVersionMapper).insert(snapshot.capture());
+        assertThat(snapshot.getValue().getVersionNumber()).isEqualTo(2);
+        assertThat(snapshot.getValue().getCreatedBy()).isEqualTo("2");
         assertThat(document.getTitle()).isEqualTo("doc");
         assertThat(vo.getContent()).isEqualTo("");
+    }
+
+    @Test
+    void restoreCreatesNewSnapshotWithHistoricalFieldsAndCurrentCategory() {
+        Document doc = document("doc-restore", 1L, "team", null);
+        doc.setVersion(5);
+        doc.setCategory("work");
+        when(documentMapper.selectById(doc.getId())).thenReturn(doc);
+        DocumentVersion old = new DocumentVersion();
+        old.setTitle("早期草稿");
+        old.setContent("旧正文");
+        when(documentVersionMapper.selectByDocumentIdAndVersion(doc.getId(), 2)).thenReturn(old);
+        when(documentMapper.advanceVersion(doc, 5)).thenReturn(1);
+
+        DocumentVO response = documentService.restoreVersion(doc.getId(), 2, 5, 2L);
+
+        ArgumentCaptor<DocumentVersion> written = ArgumentCaptor.forClass(DocumentVersion.class);
+        verify(documentVersionMapper).insert(written.capture());
+        assertThat(written.getValue().getRestoredFromVersion()).isEqualTo(2);
+        assertThat(written.getValue().getCreatedBy()).isEqualTo("2");
+        assertThat(response.getVersion()).isEqualTo(6);
+        assertThat(response.getTitle()).isEqualTo("早期草稿");
+        assertThat(response.getContent()).isEqualTo("旧正文");
+        assertThat(response.getCategory()).isEqualTo("work");
+    }
+
+    @Test
+    void validatesBodySizeInUtf8Bytes() {
+        Document doc = document("doc-large", 1L, "team", null);
+        when(documentMapper.selectById(doc.getId())).thenReturn(doc);
+        stubSnapshot(doc.getId(), "old");
+        DocumentUpdateDTO update = new DocumentUpdateDTO();
+        update.setBaseVersion(1);
+        update.setContent("汉".repeat(349526));
+        assertThatThrownBy(() -> documentService.update(doc.getId(), update, 1L))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        error -> assertThat(error.getCode()).isEqualTo(413));
+        verify(documentVersionMapper, never()).insert(any(DocumentVersion.class));
+    }
+
+    private void stubSnapshot(String id, String content) {
+        DocumentVersion snapshot = new DocumentVersion();
+        snapshot.setContent(content);
+        when(documentVersionMapper.selectByDocumentIdAndVersion(id, 1)).thenReturn(snapshot);
+    }
+
+    @Test
+    void staleWriterCannotAppendHistory() {
+        Document current = document("doc-5", 1L, "team", null);
+        current.setVersion(2);
+        when(documentMapper.selectById("doc-5")).thenReturn(current);
+        DocumentUpdateDTO update = new DocumentUpdateDTO();
+        update.setBaseVersion(1);
+        update.setContent("stale");
+        assertThatThrownBy(() -> documentService.update("doc-5", update, 1L))
+                .isInstanceOfSatisfying(DocumentVersionConflict.class, error ->
+                        assertThat(error.getCurrentVersion()).isEqualTo(2));
+        verifyNoInteractions(documentVersionMapper);
     }
 
     private Document document(String id, Long userId, String bucketName, String objectName) {
