@@ -5,8 +5,6 @@ import com.javaee.common.model.Result;
 import com.javaee.documentservice.service.DocumentVersionConflict;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataAccessException;
-import org.springframework.transaction.TransactionException;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.ResponseEntity;
@@ -28,8 +26,8 @@ public class DocumentExceptionHandler {
                 "baseVersion", error.getBaseVersion(), "currentVersion", error.getCurrentVersion())));
     }
 
-    @ExceptionHandler({DataAccessException.class, TransactionException.class, IllegalStateException.class})
-    ResponseEntity<Result<?>> persistenceFailure(RuntimeException error) {
+    @ExceptionHandler(RuntimeException.class)
+    ResponseEntity<Result<?>> unexpectedFailure(RuntimeException error) {
         log.error("文档操作失败", error);
         return ResponseEntity.internalServerError().body(Result.fail(500, "文档操作失败"));
     }

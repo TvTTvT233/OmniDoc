@@ -68,12 +68,12 @@ public class DocumentServiceImpl implements DocumentService {
         validateText(dto.getCategory(), 50, "category");
         String content = "";
         String importStatus = "NONE";
+        validateText(dto.getFileId(), 64, "fileId");
         if (dto.getFileId() != null && !dto.getFileId().isBlank()) {
-            validateText(dto.getFileId(), 64, "fileId");
             try {
                 String name = fileServiceClient.getFileName(dto.getFileId()).getBody();
                 byte[] bytes = fileServiceClient.downloadFile(dto.getFileId()).getBody();
-                if (name == null || bytes == null) {
+                if (name == null || name.isBlank() || bytes == null) {
                     throw new IllegalStateException("文件服务未返回文件名或文件内容");
                 }
                 content = DocumentParserUtil.parseDocument(bytes, name);

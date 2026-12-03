@@ -21,6 +21,7 @@ import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -52,8 +53,8 @@ public class DocumentParserUtil {
      * @return 解析后的文本内容
      */
     public static String parseDocument(byte[] fileContent, String fileName) {
-        if (fileContent == null || fileContent.length == 0) {
-            return "";
+        if (fileContent == null) {
+            throw new IllegalArgumentException("文件内容缺失");
         }
 
         String extension = getFileExtension(fileName);
@@ -144,8 +145,16 @@ public class DocumentParserUtil {
     /**
      * 解析TXT文件
      */
-    private static String parseTxt(byte[] content) {
-        return new String(content, StandardCharsets.UTF_8).trim();
+    private static String decodeText(byte[] content) throws IOException {
+        String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(content)).toString();
+        if (text.indexOf(0) >= 0) {
+            throw new IOException("文件不是 UTF-8 文本");
+        }
+        return text;
+    }
+
+    private static String parseTxt(byte[] content) throws IOException {
+        return decodeText(content).trim();
     }
 
     /**
@@ -162,7 +171,7 @@ public class DocumentParserUtil {
      * 解析HTML文件
      */
     private static String parseHtml(byte[] content) throws IOException {
-        String html = new String(content, StandardCharsets.UTF_8);
+        String html = decodeText(content);
         Document doc = Jsoup.parse(html);
         
         StringBuilder text = new StringBuilder();
@@ -188,10 +197,10 @@ public class DocumentParserUtil {
     /**
      * 解析Markdown文件
      */
-    private static String parseMarkdown(byte[] content) {
+    private static String parseMarkdown(byte[] content) throws IOException {
         // Markdown本身就是文本格式，直接读取即可
         // 如果需要更复杂的解析，可以使用 flexmark 转换为HTML后再提取文本
-        String markdown = new String(content, StandardCharsets.UTF_8);
+        String markdown = decodeText(content);
         return markdown.trim();
     }
 
@@ -199,7 +208,7 @@ public class DocumentParserUtil {
      * 解析XML文件
      */
     private static String parseXml(byte[] content) throws IOException {
-        String xml = new String(content, StandardCharsets.UTF_8);
+        String xml = decodeText(content);
         Document doc = Jsoup.parse(xml);
         
         // 提取所有文本内容
@@ -227,7 +236,7 @@ public class DocumentParserUtil {
             try {
                 String result = tesseract.doOCR(image);
                 return result.trim();
-            } catch (TesseractException e) {
+            } catch (TesseractException | UnsatisfiedLinkError e) {
                 throw new IOException("OCR识别失败", e);
             }
         }
