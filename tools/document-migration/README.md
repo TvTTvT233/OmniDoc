@@ -1,6 +1,6 @@
 # 文档版本维护窗口迁移
 
-适用基线是 OmniDoc 56e9ceb 的 MySQL InnoDB 表与对应的 MinIO 正文。新应用对旧表的启动检查默认开启。旧库先执行迁移，新空库由 document.sql 或服务启动初始化器创建。启动参数 document.schema.auto-migration.enabled=false 会关闭初始化器，部署流程需自行预检约束。新代码与旧代码禁止同时写入。以下命令在本目录运行，环境变量通过秘密管理或本机测试环境注入。
+适用基线是 OmniDoc 56e9ceb 的 MySQL InnoDB 表与对应的 MinIO 正文。新应用对旧表的启动检查默认开启。旧库先执行迁移，新空库由 document.sql 或服务启动初始化器创建。启动参数 document.schema.auto-migration.enabled=false 关闭自动 DDL，启动时仍以只读查询验证版本表约束。新代码与旧代码禁止同时写入。以下命令在本目录运行，环境变量通过秘密管理或本机测试环境注入。
 
 ## 环境
 
@@ -29,3 +29,6 @@
 ## 隔离演练
 
 `python test_rehearsal.py` 在指定测试服务器新建 migration_ 前缀的随机库及桶，模拟部分迁移失败、修正重跑、数据库拒绝重复版本、原表替换、换回原表与存在新写入时的副本降级。打印演练库和桶名供复核。需要额外的创建库和桶权限。测试仅修改本次新建的对象。
+
+
+`python test_legacy_http.py` 进行 A12 与 A09 的 HTTP 演练。额外配置 LEGACY_DOC_JAR、UPDATED_DOC_JAR、QA_JAVA 和测试用 OMNIDOC_JWT_SECRET。使用独立的可执行 jar 副本，并确保数据库与对象存储授权只面向测试资源。脚本启动旧服务创建文档，回退后通过旧 API 读取并再次保存。然后用新版 API 在 MinIO 不可达时读取、保存并恢复。确认普通回退被拒绝后，它将整套库复制到隔离副本，生成副本桶并执行降级，再启动旧 API 检查并保存最新版。每次 HTTP 服务使用动态空闲端口，启动日志留在系统临时目录。

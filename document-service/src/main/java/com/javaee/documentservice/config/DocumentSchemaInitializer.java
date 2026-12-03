@@ -45,11 +45,13 @@ public class DocumentSchemaInitializer implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        if (!enabled) {
-            log.info("文档服务数据库结构自动修复已关闭");
-            return;
-        }
         try (Connection connection = dataSource.getConnection()) {
+            if (!enabled) {
+                try (Statement statement = connection.createStatement()) {
+                    requireVersionSchema(statement);
+                }
+                return;
+            }
             migrate(connection);
         } catch (SQLException e) {
             log.error("文档服务数据库结构自动修复失败", e);
@@ -148,6 +150,13 @@ public class DocumentSchemaInitializer implements ApplicationRunner {
             addIndexIfMissing(connection, statement, "document_access", "idx_user_bucket",
                     "ALTER TABLE `document_access` ADD INDEX `idx_user_bucket` (`user_id`, `bucket_name`)");
 
+            if (!tableExists(connection, "document_version")) {
+                try (ResultSet documents = statement.executeQuery("SELECT 1 FROM document LIMIT 1")) {
+                    if (documents.next()) {
+                        throw new SQLException("已有文档但缺少版本表，请核查备份并完成离线迁移");
+                    }
+                }
+            }
             execute(statement, """
                     CREATE TABLE IF NOT EXISTS `document_version` (
                       `id` VARCHAR(64) NOT NULL PRIMARY KEY COMMENT '版本ID',
@@ -166,9 +175,7 @@ public class DocumentSchemaInitializer implements ApplicationRunner {
                       UNIQUE KEY `uk_document_version` (`document_id`, `version_number`)
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='文档版本表'
                     """);
-            if (!versionSchemaReady(statement)) {
-                throw new SQLException("版本表需要离线迁移，请先运行 tools/document-migration/migrate.py scan 和 apply");
-            }
+            requireVersionSchema(statement);
             addColumnIfMissing(connection, statement, "document_version", "document_id",
                     "ALTER TABLE `document_version` ADD COLUMN `document_id` VARCHAR(64) NOT NULL COMMENT '所属文档ID'");
             addColumnIfMissing(connection, statement, "document_version", "version_number",
@@ -233,19 +240,22 @@ public class DocumentSchemaInitializer implements ApplicationRunner {
         }
     }
 
-    private boolean versionSchemaReady(Statement statement) throws SQLException {
+    private void requireVersionSchema(Statement statement) throws SQLException {
         try (ResultSet rows = statement.executeQuery("""
                 SELECT EXISTS(SELECT 1 FROM information_schema.COLUMNS
                   WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='document_version' AND COLUMN_NAME='content'
                     AND DATA_TYPE='mediumtext' AND IS_NULLABLE='NO')
                 AND EXISTS(SELECT 1 FROM information_schema.COLUMNS
-                  WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='document_version' AND COLUMN_NAME='restored_from_version')
+                  WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='document_version' AND COLUMN_NAME='restored_from_version'
+                    AND DATA_TYPE='int' AND IS_NULLABLE='YES')
                 AND EXISTS(SELECT 1 FROM information_schema.STATISTICS
                   WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='document_version' AND NON_UNIQUE=0
                   GROUP BY INDEX_NAME HAVING GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX)='document_id,version_number')
                 """)) {
             rows.next();
-            return rows.getBoolean(1);
+            if (!rows.getBoolean(1)) {
+                throw new SQLException("版本表需要离线迁移，请先运行 tools/document-migration/migrate.py scan 和 apply");
+            }
         }
     }
 
