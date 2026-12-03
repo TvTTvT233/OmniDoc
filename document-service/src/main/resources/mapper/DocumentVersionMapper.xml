@@ -20,7 +20,6 @@
     <select id="selectByDocumentIdAndVersion" resultType="com.javaee.documentservice.entity.DocumentVersion">
         SELECT * FROM document_version 
         WHERE document_id = #{documentId} AND version_number = #{versionNumber}
-        LIMIT 1
     </select>
 
 </mapper>

@@ -2,12 +2,29 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.javaee.documentservice.mapper.DocumentMapper">
 
+    <update id="advanceVersion">
+        UPDATE document SET title = #{doc.title}, category = #{doc.category}, tags = #{doc.tags},
+            summary = #{doc.summary}, keywords = #{doc.keywords}, version = version + 1,
+            update_time = #{doc.updateTime}
+        WHERE id = #{doc.id} AND status = 'active' AND version = #{baseVersion}
+    </update>
+
+    <update id="markDeleted">
+        UPDATE document SET status = 'deleted', update_time = CURRENT_TIMESTAMP
+        WHERE id = #{id} AND status = 'active'
+    </update>
+
+    <sql id="metadata">
+        d.id, d.title, d.summary, d.keywords, d.file_id, d.user_id, d.bucket_name,
+        d.status, d.version, d.category, d.tags, d.created_by, d.create_time, d.update_time
+    </sql>
+
     <select id="selectByUserId" resultType="com.javaee.documentservice.entity.Document">
         SELECT * FROM document WHERE user_id = #{userId} AND status = 'active' ORDER BY create_time DESC
     </select>
 
     <select id="selectAccessibleByUserId" resultType="com.javaee.documentservice.entity.Document">
-        SELECT DISTINCT d.*
+        SELECT DISTINCT <include refid="metadata"/>
         FROM document d
         LEFT JOIN document_access da ON da.document_id = d.id AND da.user_id = #{userId}
         WHERE d.status = 'active'
@@ -16,7 +33,7 @@
     </select>
 
     <select id="searchAccessible" resultType="com.javaee.documentservice.entity.Document">
-        SELECT DISTINCT d.*
+        SELECT DISTINCT <include refid="metadata"/>
         FROM document d
         LEFT JOIN document_access da ON da.document_id = d.id AND da.user_id = #{userId}
         WHERE d.status = 'active'

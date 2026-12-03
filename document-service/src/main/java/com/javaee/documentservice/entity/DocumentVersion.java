@@ -21,6 +21,8 @@ public class DocumentVersion {
 
     private Integer versionNumber;
 
+    private Integer restoredFromVersion;
+
     private String title;
 
     private String content;

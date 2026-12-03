@@ -13,6 +13,10 @@ import java.util.List;
 @Mapper
 public interface DocumentMapper extends BaseMapper<Document> {
 
+    int advanceVersion(@Param("doc") Document document, @Param("baseVersion") int baseVersion);
+
+    int markDeleted(@Param("id") String id);
+
     List<Document> selectByUserId(@Param("userId") Long userId);
 
     List<Document> selectAccessibleByUserId(@Param("userId") Long userId);

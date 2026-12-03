@@ -1,5 +1,6 @@
 package com.javaee.documentservice.dto;
 
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import lombok.Data;
 
 import java.util.List;
@@ -9,6 +10,9 @@ import java.util.List;
  */
 @Data
 public class DocumentUpdateDTO {
+
+    @JsonDeserialize(using = StrictVersionDeserializer.class)
+    private Integer baseVersion;
 
     private String id;
 

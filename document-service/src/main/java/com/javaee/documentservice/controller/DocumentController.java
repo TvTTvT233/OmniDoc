@@ -2,6 +2,7 @@ package com.javaee.documentservice.controller;
 
 import com.javaee.common.model.Result;
 import com.javaee.documentservice.dto.DocumentCreateDTO;
+import com.javaee.documentservice.dto.DocumentRestoreDTO;
 import com.javaee.documentservice.dto.DocumentQueryDTO;
 import com.javaee.documentservice.dto.DocumentUpdateDTO;
 import com.javaee.documentservice.entity.DocumentVersion;
@@ -110,7 +111,7 @@ public class DocumentController {
      * @return 文档存储位置
      */
     @GetMapping("/{id}/storage")
-    @Operation(summary = "获取文档存储位置", description = "根据文档ID获取其MinIO bucket/objectName，供AI文件操作使用")
+    @Operation(summary = "获取文档存储位置", description = "当前正文存储在版本表，旧对象定位接口返回410。请使用文档详情接口。")
     public Result<DocumentVO> getStorageLocation(@Parameter(description = "文档ID") @PathVariable String id) {
         Long userId = requestUserContext.getRequiredUserId();
         DocumentVO document = documentService.getStorageLocation(id, userId);
@@ -127,7 +128,7 @@ public class DocumentController {
     public Result<List<DocumentVO>> getByUserId(@Parameter(description = "用户ID") @PathVariable Long userId) {
         Long currentUserId = requestUserContext.getRequiredUserId();
         if (!currentUserId.equals(userId)) {
-            throw new com.javaee.common.exception.BusinessException("无权查看其他用户的文档");
+            throw new com.javaee.common.exception.BusinessException(403, "无权查看其他用户的文档");
         }
         List<DocumentVO> documents = documentService.getByUserId(currentUserId);
         return Result.success(documents);
@@ -175,9 +176,10 @@ public class DocumentController {
     @Operation(summary = "恢复文档版本", description = "将文档恢复到指定版本，自动保存当前版本作为历史版本")
     public Result<DocumentVO> restoreVersion(
             @Parameter(description = "文档ID") @PathVariable String id,
-            @Parameter(description = "版本号") @PathVariable Integer versionNumber) {
+            @Parameter(description = "版本号") @PathVariable Integer versionNumber,
+            @RequestBody DocumentRestoreDTO request) {
         Long userId = requestUserContext.getRequiredUserId();
-        DocumentVO document = documentService.restoreVersion(id, versionNumber, userId);
+        DocumentVO document = documentService.restoreVersion(id, versionNumber, request.baseVersion(), userId);
         return Result.success(document);
     }
 }
