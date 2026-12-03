@@ -2,6 +2,8 @@ package com.javaee.documentservice.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.javaee.common.exception.BusinessException;
+import com.javaee.documentservice.client.FileServiceClient;
+import org.springframework.http.ResponseEntity;
 import com.javaee.documentservice.dto.DocumentCreateDTO;
 import com.javaee.documentservice.dto.DocumentUpdateDTO;
 import com.javaee.documentservice.entity.Document;
@@ -160,6 +162,24 @@ class DocumentServiceImplTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         error -> assertThat(error.getCode()).isEqualTo(413));
         verify(documentVersionMapper, never()).insert(any(DocumentVersion.class));
+    }
+
+    @Test
+    void corruptPdfImportIsReportedAndTheSnapshotContainsNoErrorText() {
+        FileServiceClient files = mock(FileServiceClient.class);
+        ReflectionTestUtils.setField(documentService, "fileServiceClient", files);
+        when(files.getFileName("upload")).thenReturn(ResponseEntity.ok("corrupt.pdf"));
+        when(files.downloadFile("upload")).thenReturn(ResponseEntity.ok(new byte[]{1, 2, 3}));
+        DocumentCreateDTO create = new DocumentCreateDTO();
+        create.setTitle("导入");
+        create.setFileId("upload");
+
+        DocumentVO result = documentService.create(create, 7L);
+
+        assertThat(result.getImportStatus()).isEqualTo("FAILED");
+        ArgumentCaptor<DocumentVersion> snapshot = ArgumentCaptor.forClass(DocumentVersion.class);
+        verify(documentVersionMapper).insert(snapshot.capture());
+        assertThat(snapshot.getValue().getContent()).isEmpty();
     }
 
     private void stubSnapshot(String id, String content) {
