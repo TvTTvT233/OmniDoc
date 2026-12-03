@@ -22,7 +22,7 @@ for (const phase of ['BEFORE','AFTER']) {
     END`.replace('CREATE TRIGGER','DELIMITER //\nCREATE TRIGGER')+'//\nDELIMITER ;\n')
   try {
     const failed = await request('PUT',path,{baseVersion:1,title:'after',content:'after'})
-    assert.ok(failed.status >= 400 || failed.code !== 200)
+    assert.equal(failed.status,500)
     const version = await current()
     assert.deepEqual([version.version,version.title,version.content],[before.version,before.title,before.content])
     assert.equal((await versions()).length,1)
