@@ -37,8 +37,8 @@ export const docApi = {
     },
 
     // 恢复到指定版本
-    restoreVersion: (id, versionNumber) => {
-        return request.post(`/documents/${id}/restore/${versionNumber}`)
+    restoreVersion: (id, versionNumber, baseVersion) => {
+        return request.post(`/documents/${id}/restore/${versionNumber}`, { baseVersion })
     },
 
     // 删除文档

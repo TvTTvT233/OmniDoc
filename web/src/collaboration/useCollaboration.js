@@ -1,4 +1,4 @@
-import { ref, nextTick } from 'vue'
+import { ref } from 'vue'
 
 const USER_COLORS = [
   '#3370ff', '#f56c6c', '#67c23a', '#e6a23c', '#909399',
@@ -16,7 +16,7 @@ function getUserColor(userId) {
   return userColorMap[userId]
 }
 
-export function useCollaboration(documentId, userId, userName) {
+export function useCollaboration(saveDraft, pollDocument) {
   const onlineUsers = ref([])
   const remoteCursors = ref([])
   const isConnected = ref(false)
@@ -25,11 +25,8 @@ export function useCollaboration(documentId, userId, userName) {
   const lastSyncTime = ref(0)
 
   let paperElement = null
-  let isRemoteChange = false
   let pollTimer = null
   let autoSaveTimer = null
-  let lastKnownContent = ''
-  let lastSavedContent = ''
   let inputHandler = null
   let compositionHandler = null
   let isComposing = false
@@ -38,24 +35,7 @@ export function useCollaboration(documentId, userId, userName) {
 
   async function autoSave() {
     if (!paperElement || !isCollaborating.value || isDisposed) return
-    const content = paperElement.innerHTML
-    if (content === lastSavedContent) return
-
-    try {
-      const token = localStorage.getItem('accessToken') || ''
-      await fetch(`/api/documents/${documentId}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': token ? `Bearer ${token}` : ''
-        },
-        body: JSON.stringify({ content })
-      })
-      lastSavedContent = content
-      lastSyncTime.value = Date.now()
-    } catch (e) {
-      console.warn('[Collaboration] 自动保存失败', e)
-    }
+    if (await saveDraft()) lastSyncTime.value = Date.now()
   }
 
   function scheduleAutoSave() {
@@ -66,46 +46,23 @@ export function useCollaboration(documentId, userId, userName) {
   async function pollChanges() {
     if (!isCollaborating.value || isDisposed) return
     try {
-      const token = localStorage.getItem('accessToken') || ''
-      const headers = {}
-      if (token) headers['Authorization'] = `Bearer ${token}`
-      const res = await fetch(`/api/documents/${documentId}`, { headers })
-      const data = await res.json()
-      const docData = data.data || data
-      const remoteContent = docData.content || ''
-
-      if (remoteContent !== lastKnownContent) {
-        const localContent = paperElement ? paperElement.innerHTML : ''
-        if (remoteContent !== localContent) {
-          isRemoteChange = true
-          if (paperElement) {
-            paperElement.innerHTML = remoteContent
-            paperElement.dispatchEvent(new Event('input', { bubbles: true }))
-          }
-          lastKnownContent = remoteContent
-          lastSavedContent = remoteContent
-          lastSyncTime.value = Date.now()
-          nextTick(() => { isRemoteChange = false })
-        } else {
-          lastKnownContent = remoteContent
-        }
-      }
-    } catch (e) {
+      if (await pollDocument(() => !isDisposed)) lastSyncTime.value = Date.now()
+    } catch (error) {
+      console.warn('[Collaboration] 同步失败', error)
     }
   }
 
   function setupPaperListeners() {
+    if (isDisposed) return
     paperElement = document.querySelector('.paper')
     if (!paperElement) {
       setTimeout(setupPaperListeners, 500)
       return
     }
 
-    lastKnownContent = paperElement.innerHTML || ''
-    lastSavedContent = lastKnownContent
 
     inputHandler = () => {
-      if (isRemoteChange || isComposing || isDisposed) return
+      if (isComposing || isDisposed) return
       scheduleAutoSave()
     }
 
