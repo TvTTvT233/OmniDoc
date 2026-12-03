@@ -91,6 +91,8 @@ import { userApi } from '../api/user'
 import { useCollaboration } from './useCollaboration'
 
 const props = defineProps({
+  saveDraft: { type: Function, required: true },
+  pollDocument: { type: Function, required: true },
   documentId: { type: String, required: true },
   userId: { type: String, default: '1' },
   userName: { type: String, default: 'User' }
@@ -110,7 +112,7 @@ const {
   lastSyncTime,
   startCollaboration,
   stopCollaboration
-} = useCollaboration(props.documentId, props.userId, props.userName)
+} = useCollaboration(props.saveDraft, props.pollDocument)
 
 const statusTagType = computed(() => {
   if (!isConnected.value) return 'info'

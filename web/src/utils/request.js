@@ -115,6 +115,10 @@ service.interceptors.response.use(
             localStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN)
             localStorage.removeItem(STORAGE_KEYS.USER_INFO)
             router.push('/login')
+        } else if (error.config?.method === 'put' && /^\/documents\/[^/]+$/.test(error.config.url) ||
+                   error.config?.method === 'post' && /^\/documents\/[^/]+\/restore\//.test(error.config.url)) {
+            // 编辑器保留 HTTP 状态与响应体，分别处理冲突、超时及参数错误。
+            return Promise.reject(error)
         } else {
             ElMessage.error('服务器开了小差，请稍后再试')
         }

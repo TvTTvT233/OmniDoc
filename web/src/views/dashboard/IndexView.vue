@@ -359,13 +359,17 @@ const onFileSelected = async (event) => {
     }
 
     // 在文档服务注册
-    await docApi.createDoc({
+    const created = await docApi.createDoc({
       title: rawFile.name,
       fileId: fileId,
       category: 'default'
     })
 
-    ElMessage.success(`《${rawFile.name}》已成功存入云端！`)
+    if (created.data?.importStatus === 'FAILED') {
+      ElMessage.warning('文档已创建，正文导入失败。请检查源文件。')
+    } else {
+      ElMessage.success(`《${rawFile.name}》已成功存入云端！`)
+    }
     await fetchFiles()
     event.target.value = ''
   } catch (e) {

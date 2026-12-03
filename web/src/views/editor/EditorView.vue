@@ -133,16 +133,28 @@
         <el-divider direction="vertical" />
         <span class="doc-title">{{ docName }}</span>
         <span class="save-status">{{ saveStatusText }}</span>
-        <el-button circle icon="Clock" size="small" style="margin-left:10px;" @click="openHistoryDrawer"></el-button>
+        <el-button circle icon="Clock" aria-label="查看版本历史" size="small" style="margin-left:10px;" @click="openHistoryDrawer"></el-button>
       </div>
       <div class="header-right">
-        <el-button type="primary" size="small" round icon="Check" @click="handleManualSave" :loading="isSaving">手动保存</el-button>
+        <el-button type="primary" size="small" round icon="Check" @click="handleManualSave" :loading="isSaving" :disabled="!canWrite">手动保存</el-button>
         <el-button size="small" round icon="Download" @click="handleDownload">下载最新版</el-button>
         <el-button type="primary" size="small" round icon="Share">协作</el-button>
         <el-avatar :size="30" style="background-color: #3370ff; font-weight: bold; color: white; margin-left:10px;">{{ currentUserName.charAt(0).toUpperCase() }}</el-avatar>
       </div>
     </header>
 
+    <section v-if="reviewRequired" class="version-review" aria-label="核对文档版本">
+      <strong>{{ reviewReason }}</strong>
+      <p>草稿仍在下方编辑区。请对照服务器正文手动合并；确认后可再次保存。</p>
+      <template v-if="latest">
+        <label>服务器 V{{ latest.version }} · {{ latest.title }}
+          <textarea readonly :value="latest.content" aria-label="服务器正文" />
+        </label>
+        <el-button @click="acceptReview">已核对，基于 V{{ latest.version }} 继续编辑</el-button>
+      </template>
+      <el-button @click="fetchLatest" :loading="checkingVersion">查看最新版</el-button>
+      <el-button @click="copyDraft">复制我的草稿</el-button>
+    </section>
     <div class="workspace">
       <aside class="left-sidebar">
         <div class="sidebar-section" v-if="textStats">
@@ -171,13 +183,13 @@
           </div>
         </div>
 
-        <div class="sidebar-section" style="margin-top: auto;"> <CollaboratePanel :documentId="docId" :userId="currentUserId" :userName="currentUserName" />
+        <div class="sidebar-section" style="margin-top: auto;"> <CollaboratePanel :save-draft="saveCollaborativeDraft" :poll-document="pollDocument" :documentId="docId" :userId="currentUserId" :userName="currentUserName" />
         </div>
       </aside>
 
       <main class="editor-main" v-loading="docLoading" @scroll="handleScroll">
         <div class="paper-container">
-          <div class="paper preserve-format" contenteditable="true" v-html="docContent" @mouseup="handleTextSelection" @input="handleInput"></div>
+          <div ref="paper" class="paper preserve-format" :contenteditable="baseVersion !== null" v-html="docContent" @mouseup="handleTextSelection" @input="handleInput"></div>
         </div>
 
         <transition name="el-zoom-in-center">
@@ -252,7 +264,7 @@
           <el-timeline-item v-for="ver in versionList" :key="ver.id" :timestamp="new Date(ver.createTime).toLocaleString()" placement="top">
             <el-card shadow="hover" class="version-card">
               <p>版本号：V{{ ver.versionNumber }}</p>
-              <el-button size="small" type="primary" plain style="margin-top:10px" @click="handleRestore(ver.versionNumber)">恢复此版本</el-button>
+              <el-button size="small" type="primary" plain style="margin-top:10px" @click="handleRestore(ver.versionNumber)" :disabled="!canWrite">恢复此版本</el-button>
             </el-card>
           </el-timeline-item>
         </el-timeline>
@@ -316,6 +328,18 @@ const docContent = ref(''); const docLoading = ref(false); const aiSummary = ref
 const userMsg = ref(''); const isAiThinking = ref(false); const chatHistory = ref([]); const currentConvId = ref('')
 const showAiBall = ref(false); const ballStyle = reactive({ top: '0px', left: '0px' }); const selectedText = ref('')
 const showHistory = ref(false); const versionList = ref([])
+const dirty = ref(false)
+let autoSaveAfterReview = true
+let polling = false
+const baseVersion = ref(null)
+const latest = ref(null)
+const reviewRequired = ref(false)
+const reviewReason = ref('')
+const checkingVersion = ref(false)
+const canWrite = computed(() => baseVersion.value !== null && !isSaving.value && !reviewRequired.value)
+const paper = ref(null)
+const getBody = () => paper.value?.innerHTML ?? ''
+
 const keywords = ref([]); const keywordsLoading = ref(false); const isRagMode = ref(false)
 const textStats = ref(null)
 // RAG 分段管理逻辑
@@ -369,6 +393,8 @@ const loadDocData = async () => {
   try {
     const docRes = await docApi.getDocDetail(docId)
     const data = docRes.data || docRes
+    if (!Number.isSafeInteger(data.version) || data.version < 1) throw new Error('无有效版本号')
+    baseVersion.value = data.version
     docName.value = data.title; aiSummary.value = data.summary; docContent.value = data.content || ''
 
     // 如果文档有内容，并行去请求“文本分析(字数统计)”接口
@@ -852,40 +878,148 @@ const typeEffect = (text) => {
 }
 
 // ===== 3. 手动保存与恢复逻辑 =====
-const handleManualSave = async () => {
-  if (isChatMode.value) return
-  isSaving.value = true; saveStatusText.value = '正在保存...'
+const fetchLatest = async () => {
+  if (checkingVersion.value) return
+  checkingVersion.value = true
+  latest.value = null
   try {
-    const content = document.querySelector('.paper').innerHTML
-    await docApi.updateDoc(docId, { title: docName.value, content: content, category: 'default' })
-    saveStatusText.value = '已同步'; ElMessage.success('保存成功')
-  } catch (e) { saveStatusText.value = '保存失败'; ElMessage.error('同步失败') }
-  finally { isSaving.value = false }
+    const { data } = await docApi.getDocDetail(docId)
+    if (!Number.isSafeInteger(data.version) || data.version < 1) throw new Error()
+    latest.value = data
+  } catch {
+    ElMessage.warning('暂时无法读取最新版。请保留草稿，稍后重试。')
+  } finally {
+    checkingVersion.value = false
+  }
 }
 
-const handleRestore = async (verNum) => {
-  ElMessageBox.confirm(`确定要将文档恢复到 V${verNum} 吗？当前未保存的修改将丢失。`, '版本回溯').then(async () => {
-    docLoading.value = true
-    try {
-      await docApi.restoreVersion(docId, verNum)
-      ElMessage.success('版本已回溯')
-
-      // 恢复成功后重新拉取数据
-      await loadDocData()
-
-      showHistory.value = false
-    } catch (e) {
-      ElMessage.error('回溯失败')
-    } finally {
-      docLoading.value = false
-    }
-  }).catch(() => {})
+const acceptReview = () => {
+  if (!latest.value || checkingVersion.value) return
+  baseVersion.value = latest.value.version
+  // 编辑器没有修改标题的入口。下次保存只提交用户编辑的正文。
+  docName.value = latest.value.title
+  reviewRequired.value = false
+  latest.value = null
+  dirty.value = true
+  autoSaveAfterReview = false
+  saveStatusText.value = '已核对版本，草稿未保存'
 }
 
-// ===== 4. 文件导出与选中逻辑 =====
-const handleDownload = async () => {
+const copyDraft = async () => {
+  try {
+    await navigator.clipboard.writeText(docName.value + '\n' + getBody())
+    ElMessage.success('草稿已复制')
+  } catch {
+    ElMessage.warning('浏览器无法复制，请在编辑区手动复制草稿。')
+  }
+}
+
+const handleWriteError = async error => {
+  const status = error.response?.status
+  if (status === 409 || !error.response || status >= 500) {
+    reviewReason.value = status === 409 ? '文档已被更新' : '保存结果待核对'
+    saveStatusText.value = reviewReason.value
+    reviewRequired.value = true
+    showHistory.value = false
+    await fetchLatest()
+  } else {
+    saveStatusText.value = '修改未保存'
+    ElMessage.error(error.response?.data?.message || '请求失败，草稿已保留')
+  }
+}
+
+const handleManualSave = async () => {
+  if (isChatMode.value || !canWrite.value) return
+  const content = getBody()
+  if (new TextEncoder().encode(content).length > 1024 * 1024) {
+    ElMessage.warning('正文超过 1 MiB，请缩减后保存。')
+    return
+  }
   isSaving.value = true
-  saveStatusText.value = '正在导出最新版...'
+  saveStatusText.value = '正在保存…'
+  try {
+    const { data } = await docApi.updateDoc(docId, { baseVersion: baseVersion.value, content })
+    if (data?.version !== baseVersion.value + 1) throw new Error('保存响应缺少新版本')
+    baseVersion.value = data.version
+    docName.value = data.title
+    aiSummary.value = data.summary
+    dirty.value = getBody() !== content
+    saveStatusText.value = dirty.value ? '修改未保存' : '已同步'
+    ElMessage.success('已保存 V' + data.version)
+    return true
+  } catch (error) {
+    await handleWriteError(error)
+  } finally {
+    isSaving.value = false
+  }
+}
+
+const saveCollaborativeDraft = () => autoSaveAfterReview && dirty.value && canWrite.value && handleManualSave()
+
+const pollDocument = async stillActive => {
+  if (polling || !canWrite.value) return false
+  polling = true
+  const requestedVersion = baseVersion.value
+  try {
+    const { data } = await docApi.getDocDetail(docId)
+    if (!stillActive() || !canWrite.value || baseVersion.value !== requestedVersion ||
+        !Number.isSafeInteger(data.version) || data.version <= requestedVersion) return false
+    if (dirty.value) {
+      latest.value = data
+      reviewReason.value = '协作文档已更新'
+      saveStatusText.value = '草稿待核对'
+      reviewRequired.value = true
+      return false
+    }
+    baseVersion.value = data.version
+    docName.value = data.title
+    aiSummary.value = data.summary
+    docContent.value = data.content ?? ''
+    if (paper.value) paper.value.innerHTML = docContent.value
+    return true
+  } finally {
+    polling = false
+  }
+}
+
+const handleRestore = async verNum => {
+  if (!canWrite.value) return
+  isSaving.value = true
+  try {
+    await ElMessageBox.confirm('确定要恢复到 V' + verNum + ' 吗？当前未保存的修改将丢失。', '恢复文档版本')
+  } catch {
+    isSaving.value = false
+    return
+  }
+  const previousBody = getBody()
+  try {
+    const { data } = await docApi.restoreVersion(docId, verNum, baseVersion.value)
+    if (data?.version !== baseVersion.value + 1) throw new Error('恢复响应缺少新版本')
+    showHistory.value = false
+    if (getBody() !== previousBody) {
+      reviewRequired.value = true
+      latest.value = data
+      reviewReason.value = '恢复已完成，请核对刚输入的草稿'
+      saveStatusText.value = '草稿未保存'
+    } else {
+      baseVersion.value = data.version
+      docName.value = data.title
+      aiSummary.value = data.summary
+      docContent.value = data.content ?? ''
+      // 原始响应内容可能与上次相同，此时 Vue 不会更新已手动编辑的 DOM。
+      if (paper.value) paper.value.innerHTML = docContent.value
+      dirty.value = false
+      saveStatusText.value = '已同步'
+    }
+    ElMessage.success('已恢复为 V' + data.version)
+  } catch (error) {
+    await handleWriteError(error)
+  } finally {
+    isSaving.value = false
+  }
+}
+
+const handleDownload = () => {
   try {
     // 获取 A4 纸里的纯文本（innerText 会自动保留换行和空格）
     const latestText = document.querySelector('.paper').innerText
@@ -908,9 +1042,7 @@ const handleDownload = async () => {
     window.URL.revokeObjectURL(url)
 
     ElMessage.success('导出成功')
-    saveStatusText.value = '已同步'
   } catch (e) { ElMessage.error('下载失败') }
-  finally { isSaving.value = false }
 }
 
 const handleTextSelection = () => {
@@ -1059,7 +1191,11 @@ const askAiWithContext = (type) => {
 }
 const handleScroll = () => { if(showAiBall.value) showAiBall.value = false }
 const clearSelection = () => { selectedText.value = ''; showAiBall.value = false }
-const handleInput = () => { saveStatusText.value = '修改未保存' }
+const handleInput = () => {
+  autoSaveAfterReview = !reviewRequired.value
+  dirty.value = true
+  saveStatusText.value = '修改未保存'
+}
 const openHistoryDrawer = async () => { const res = await docApi.getVersions(docId); versionList.value = res.data; showHistory.value = true }
 const startNewChat = () => { chatHistory.value = []; chatTitle.value = '新对话' }
 const scrollToBottom = () => { nextTick(() => {
@@ -1170,6 +1306,9 @@ const scrollToBottom = () => { nextTick(() => {
 .toolbar { height: 56px; background: #fff; border-bottom: 1px solid #dee0e3; display: flex; align-items: center; padding: 0 24px; justify-content: space-between; flex-shrink: 0;}
 .workspace { flex: 1; display: flex; overflow: hidden; position: relative; }
 .editor-main { flex: 1; overflow-y: auto; display: flex; justify-content: center; padding: 50px 0; background: #f0f2f5; position: relative; }
+.version-review { padding: 12px 24px; background: #fff7e8; overflow: auto; max-height: 36vh; }
+.version-review p { margin: 4px 0; }
+.version-review textarea { display: block; box-sizing: border-box; width: 100%; min-height: 56px; margin: 4px 0 8px; }
 .paper-container { position: relative; }
 .paper { width: 780px; min-height: 1100px; background: #fff; padding: 80px 100px; box-shadow: 0 4px 16px rgba(0,0,0,0.06); outline: none; line-height: 1.8; font-size: 16px; color: #1f2329; }
 
