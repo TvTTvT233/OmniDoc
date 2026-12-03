@@ -153,17 +153,22 @@ public class DocumentSchemaInitializer implements ApplicationRunner {
                       `id` VARCHAR(64) NOT NULL PRIMARY KEY COMMENT '版本ID',
                       `document_id` VARCHAR(64) NOT NULL COMMENT '所属文档ID',
                       `version_number` INT NOT NULL COMMENT '版本号',
+                      `restored_from_version` INT COMMENT '恢复来源版本',
                       `title` VARCHAR(255) NOT NULL COMMENT '文档标题',
-                      `content` TEXT COMMENT '文档内容',
+                      `content` MEDIUMTEXT NOT NULL COMMENT '版本正文',
                       `summary` TEXT COMMENT '文档摘要',
                       `keywords` TEXT COMMENT '关键词',
                       `change_log` VARCHAR(500) COMMENT '变更日志',
                       `created_by` VARCHAR(64) COMMENT '创建人',
                       `create_time` DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
                       INDEX `idx_document_id` (`document_id`),
-                      INDEX `idx_version_number` (`version_number`)
+                      INDEX `idx_version_number` (`version_number`),
+                      UNIQUE KEY `uk_document_version` (`document_id`, `version_number`)
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='文档版本表'
                     """);
+            if (!versionSchemaReady(statement)) {
+                throw new SQLException("版本表需要离线迁移，请先运行 tools/document-migration/migrate.py scan 和 apply");
+            }
             addColumnIfMissing(connection, statement, "document_version", "document_id",
                     "ALTER TABLE `document_version` ADD COLUMN `document_id` VARCHAR(64) NOT NULL COMMENT '所属文档ID'");
             addColumnIfMissing(connection, statement, "document_version", "version_number",
@@ -225,6 +230,22 @@ public class DocumentSchemaInitializer implements ApplicationRunner {
                     """);
 
             normalizeManagedTableCollations(connection, statement);
+        }
+    }
+
+    private boolean versionSchemaReady(Statement statement) throws SQLException {
+        try (ResultSet rows = statement.executeQuery("""
+                SELECT EXISTS(SELECT 1 FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='document_version' AND COLUMN_NAME='content'
+                    AND DATA_TYPE='mediumtext' AND IS_NULLABLE='NO')
+                AND EXISTS(SELECT 1 FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='document_version' AND COLUMN_NAME='restored_from_version')
+                AND EXISTS(SELECT 1 FROM information_schema.STATISTICS
+                  WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='document_version' AND NON_UNIQUE=0
+                  GROUP BY INDEX_NAME HAVING GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX)='document_id,version_number')
+                """)) {
+            rows.next();
+            return rows.getBoolean(1);
         }
     }
 
