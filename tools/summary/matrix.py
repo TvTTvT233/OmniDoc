@@ -175,7 +175,7 @@ def basic():
     stop(secondary)
     legacy = app(34804, AI_SUMMARY_ACCEPT="false", SPRING_RABBITMQ_LISTENER_SIMPLE_AUTO_STARTUP="false")
     stop(primary)
-    old = job(submit(tag,port=34804))
+    old = job(http("summarize", {"content":tag, "maxLength":200}, port=34804))
     assert not old.startswith("sum-")
     assert http("jobs/"+old,port=34804)[1]["data"]["status"]=="queued"
     backlog=management("queues/%2F/ai.model.request.queue")
@@ -192,16 +192,54 @@ def basic():
     tag = "QA-" + RUN + "-A12-switch"
     stop(legacy)
     legacy=app(34804,AI_SUMMARY_ACCEPT="false")
+    check_rollback_replays("QA-"+RUN+"-A12-replay")
     gate=threading.Event()
     actions[tag]=lambda n: 200 if n>1 or gate.wait(50) else 503
     j = job(submit(tag))
     until(lambda: calls[tag]==1)
-    assert http("jobs/"+j,port=34804)[1]["code"]==200
+    running_replay = submit(tag,port=34804)
+    assert job(running_replay)==j and running_replay[1]["data"]["status"]=="running"
+    assert calls[tag]==1
     stop(primary)
     gate.set()
     assert until(lambda: http("jobs/"+j,port=34804)[1]["data"]["status"]=="success",120)
-    mark("A12-switch",tag)
+    finished_replay = submit(tag,port=34804)
+    assert job(finished_replay)==j and finished_replay[1]["data"]["status"]=="success"
+    assert calls[tag] == int(sql(f"SELECT execution FROM ai_summary_job WHERE id='{j}'"))
+    mark("A12-switch",tag,runningReplay=running_replay,finishedReplay=finished_replay)
     stop(legacy)
+
+
+def check_rollback_replays(tag):
+    def legacy_ids():
+        return set(compose("exec","-T","redis","redis-cli","-n","1","--scan",
+                           "--pattern","ai:async:job:*").splitlines())
+
+    before = legacy_ids()
+    original = job(submit(tag))
+    success(original)
+    replay = http("summarize", {"content":tag}, tag, port=34804)
+    assert job(replay) == original and replay[1]["data"]["status"] == "success"
+    failures = [
+        (http("summarize", {"content":tag+" changed"}, tag, port=34804), 409),
+        (http("summarize", {"content":tag,"maxLength":201}, tag, port=34804), 409),
+        (http("summarize?model=glm-5", {"content":tag}, tag, port=34804), 409),
+        (submit(tag, key=tag+"-new", port=34804), 503),
+        (submit(tag, user=2, port=34804), 503),
+        (http("summarize", {"content":tag}, "", port=34804), 400),
+    ]
+    for (status,body), expected in failures:
+        assert status == expected and body["code"] == expected and body["data"] is None
+    assert not (legacy_ids() - before)
+    assert sql(f"SELECT COUNT(*) FROM ai_summary_job WHERE content LIKE '{tag}%'")=="1"
+    assert sql(f"SELECT COUNT(*) FROM ai_summary_event WHERE job_id='{original}'")=="1"
+    assert calls[tag]==1 and calls[tag+" changed"]==0
+    mark("A12-replay",tag,original=original,replay=replay,errors=failures,newLegacyJobs=0)
+    # The closed node's 503 did not reserve the key. Retry it on the open node.
+    new = job(submit(tag, key=tag+"-new"))
+    assert new != original
+    success(new)
+    assert job(submit(tag, key=tag+"-new", port=34804)) == new and calls[tag]==2
 
 
 def errors():

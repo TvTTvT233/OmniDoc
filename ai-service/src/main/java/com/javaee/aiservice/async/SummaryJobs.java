@@ -29,7 +29,7 @@ public class SummaryJobs {
     }
 
     @Transactional
-    public AsyncAIJobVO submit(TextSummarizeDTO dto, String model, String owner, String key) {
+    public AsyncAIJobVO submit(TextSummarizeDTO dto, String model, String owner, String key, boolean acceptNew) {
         if (key != null && !key.matches("[A-Za-z0-9._:-]{1,128}")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid Idempotency-Key");
         }
@@ -39,21 +39,33 @@ public class SummaryJobs {
         }
         String effectiveModel = ModelType.fromCode(model).getCode();
         byte[] fingerprint = digest(List.of(dto.getContent(), length, effectiveModel));
+        if (!acceptNew) {
+            return get(requireMatchingId(owner, key, fingerprint), owner, false);
+        }
         String candidate = "sum-" + UUID.randomUUID();
         db.update("""
                 INSERT INTO ai_summary_job(id, owner_id, request_key, fingerprint, content, max_length, model)
                 VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id
                 """, candidate, owner, key, fingerprint, dto.getContent(), length, effectiveModel);
-        String id = candidate;
-        if (key != null) {
-            var ids = db.query("""
-                    SELECT id FROM ai_summary_job WHERE owner_id=? AND request_key=? AND fingerprint=? FOR UPDATE
-                    """, (rs, n) -> rs.getString(1), owner, key, fingerprint);
-            if (ids.isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT, "Key already used with different input");
-            id = ids.get(0);
-        }
+        String id = key == null ? candidate : requireMatchingId(owner, key, fingerprint);
         if (candidate.equals(id)) enqueue(id, 1, 0);
         return get(id, owner, false);
+    }
+
+    private String requireMatchingId(String owner, String key, byte[] fingerprint) {
+        var ids = db.query("""
+                SELECT id, fingerprint FROM ai_summary_job WHERE owner_id=? AND request_key=? FOR SHARE
+                """, (rs, n) -> {
+            if (!MessageDigest.isEqual(rs.getBytes("fingerprint"), fingerprint)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Key already used with different input");
+            }
+            return rs.getString("id");
+        }, owner, key);
+        if (ids.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "New summary submissions are paused here; retry with the same key");
+        }
+        return ids.get(0);
     }
 
     private byte[] digest(List<?> values) {

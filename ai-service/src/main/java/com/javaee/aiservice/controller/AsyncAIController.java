@@ -70,10 +70,11 @@ public class AsyncAIController {
                     schema = @Schema(allowableValues = {"qwen3.6-plus", "glm-5", "kimi-k2.5", "MiniMax-M2.5"},
                             defaultValue = "qwen3.6-plus"))
             @RequestParam(required = false) String model) {
-        if (acceptSummaries) {
-            return Result.success(summaries.submit(dto, model, requestUserContext.getRequiredUserId(), key));
+        String owner = requestUserContext.getRequiredUserId();
+        if (acceptSummaries || key != null) {
+            return Result.success(summaries.submit(dto, model, owner, key, acceptSummaries));
         }
-        return Result.success(asyncAIJobService.submit("summarize", dto, model, requestUserContext.getRequiredUserId()));
+        return Result.success(asyncAIJobService.submit("summarize", dto, model, owner));
     }
 
     @PostMapping("/keywords")

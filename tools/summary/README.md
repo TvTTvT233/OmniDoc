@@ -20,7 +20,7 @@
 
 1. 在应用连接的业务库执行 `ai-service/schema/summary.sql`。DDL 支持重复执行，MySQL 8 支持扫描使用的 SKIP LOCKED。新建 Compose MySQL 卷通过 init 脚本加载同一文件。已有卷须显式执行 DDL。
 2. 部署带新消费者和查询路由的版本，先设置 `AI_SUMMARY_ACCEPT=false`。检查两条队列的消费者。所有对外查询节点升级完成后，再打开新受理并更新编辑器。
-3. 回退以关闭新受理为第一步。继续保留升级版查询节点、投递器和消费者至新作业完成并超过查询保留期。若同时提供旧二进制，网关必须把 `/api/ai/async/jobs/sum-*` 请求交给升级版节点。使用开关回退时，同一版本可承接两类 ID。旧版生产者在回退期间采用原投递语义。
+3. 回退以关闭新受理为第一步。继续保留升级版查询节点、投递器和消费者至新作业完成并超过查询保留期。若同时提供旧二进制，网关必须把 `/api/ai/async/jobs/sum-*` 请求交给升级版节点。使用开关回退时，同一版本可承接两类 ID。关闭节点收到有键请求时，按认证用户和原键查 MySQL；有效输入相同返回原 ID 和当前状态，输入不同返回 HTTP 409。有效未知键返回 HTTP 503，客户端可用原键和原输入重试。只有完全省略键的请求才走关闭节点的旧链路。混部时，网关还须把携带 Idempotency-Key 的摘要 POST 路由到支持此回查协议的节点。
 4. 通过两表的 status、state、due、attempts、execution 和 reason 诊断失败。修复故障后，待重试事件自动补发；耗尽的作业保留终态，用户显式重新生成会获新 ID。回退不需要删除表。
 
 ## 在独立 QA 工作目录运行
@@ -44,5 +44,7 @@ docker compose -f tools/summary/compose.yml stop
 ```
 
 P0 单独运行。基线 SHA 为 `83f3a46eb87caf753417d5f7433abd8a8843cf2b`。在独立基线 checkout 中复制本目录的 fixture.py、compose.yml，运行 `mvn -o -pl ai-service -am package -DskipTests` 和 `python tools/summary/fixture.py`。脚本向本地模型发送合成内容，在隔离项目内短暂停止 broker。它打印 HTTP 响应、Redis 作业数变化和模型收到的请求数。
+
+A11 用例在关闭节点完全省略请求头以生成旧消息。basic 组中的 A12-replay 检查开、关节点混部时的终态重放、冲突、未知键、跨用户隔离、Redis 新作业数与模型计数，A12-switch 另检查运行中及切回后的重放。
 
 每组矩阵写入 `target/summary-qa/<run>.json`。rows 列依次为 jobId、状态、执行代号、结果是否存在、首次排队毫秒数、端到端毫秒数、eventId、投递状态、认领次数、最近错误。未开始或未完成的时长记为 -1。每个执行代号一条事件行，统计作业与最终结果时按 jobId 去重。模型计数是替身 HTTP 入口计数。JDI 测试在指定源码行暂停单线程，可在终止 JVM 前核对落库状态，无须向产品增加故障开关。A04 预设预算为 broker 重新启动起 120 秒，覆盖测试中本地 broker 启动、退避和 20 个短响应的消费时间。
