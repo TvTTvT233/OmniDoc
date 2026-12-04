@@ -66,6 +66,8 @@ spring:
       base-url: ${OPENAI_BASE_URL:https://coding.dashscope.aliyuncs.com/v1}
 
   rabbitmq:
+    publisher-confirm-type: correlated
+    publisher-returns: true
     host: ${RABBITMQ_HOST:infra_rabbitmq}
     port: 5672
     username: ${RABBITMQ_USERNAME}

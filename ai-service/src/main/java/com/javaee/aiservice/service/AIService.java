@@ -51,7 +51,7 @@ public class AIService {
     public TextSummarizeVO summarize(TextSummarizeDTO dto, String model) {
         log.info("开始文档摘要，文本长度={}, 模型={}", dto.getContent().length(), model);
 
-        String summary = chatService.callChatApiWithModelCode(
+        String summary = chatService.callSummary(
             promptEngineeringService.createSummarizePrompt(dto.getContent(), dto.getMaxLength()),
             model
         );

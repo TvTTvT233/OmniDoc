@@ -21,6 +21,7 @@ public class OpenAIAIService implements AIService {
     private final boolean enabled;
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
+    private final RestTemplate summaryClient;
 
     public OpenAIAIService(String apiKey, String baseUrl, ModelType modelType, boolean enabled) {
         this.apiKey = apiKey;
@@ -29,10 +30,23 @@ public class OpenAIAIService implements AIService {
         this.enabled = enabled;
         this.restTemplate = new RestTemplate();
         this.objectMapper = new ObjectMapper();
+        var transport = new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        transport.setConnectTimeout(5000);
+        transport.setReadTimeout(55000);
+        this.summaryClient = new RestTemplate(transport);
     }
 
     @Override
     public String callChat(String prompt) {
+        return request(prompt, restTemplate);
+    }
+
+    @Override
+    public String callSummary(String prompt) {
+        return request(prompt, summaryClient);
+    }
+
+    private String request(String prompt, RestTemplate client) {
         if (!enabled) {
             throw new RuntimeException("Model " + modelType.getName() + " is disabled");
         }
@@ -58,7 +72,7 @@ public class OpenAIAIService implements AIService {
 
             // 发送请求
             String url = baseUrl.endsWith("/") ? baseUrl + "chat/completions" : baseUrl + "/chat/completions";
-            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
+            ResponseEntity<String> response = client.exchange(url, HttpMethod.POST, entity, String.class);
 
             // 解析响应
             if (response.getStatusCode() == HttpStatus.OK && response.getBody() != null) {
@@ -77,8 +91,8 @@ public class OpenAIAIService implements AIService {
             throw new RuntimeException("API返回结果为空或格式不正确");
 
         } catch (Exception e) {
-            log.error("调用{}失败", modelType.getName(), e);
-            throw new RuntimeException("调用" + modelType.getName() + "失败: " + e.getMessage(), e);
+            log.warn("Model request failed model={} error={}", modelType.getCode(), e.getClass().getSimpleName());
+            throw new RuntimeException("Model request failed", e);
         }
     }
 

@@ -1,5 +1,11 @@
 package com.javaee.aiservice.controller;
 
+import com.javaee.aiservice.async.SummaryJobs;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.RequestHeader;
 import com.javaee.aiservice.async.AsyncAIJobService;
 import com.javaee.aiservice.async.AsyncAIJobVO;
 import com.javaee.aiservice.agent.execution.model.AgentExecutionRequest;
@@ -37,15 +43,36 @@ public class AsyncAIController {
     @Autowired
     private RequestUserContext requestUserContext;
 
+    @Autowired
+    private SummaryJobs summaries;
+
+    @Value("${ai.summary.accept:true}")
+    private boolean acceptSummaries;
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Result<Void>> summaryError(ResponseStatusException e) {
+        return ResponseEntity.status(e.getStatusCode())
+                .body(Result.fail(e.getStatusCode().value(), e.getReason()));
+    }
+
+    @ExceptionHandler(org.springframework.dao.DataAccessException.class)
+    public ResponseEntity<Result<Void>> storageError() {
+        return ResponseEntity.status(503).body(Result.fail(503, "作业存储暂时不可用"));
+    }
+
     @PostMapping("/summarize")
-    @Operation(summary = "异步文档摘要", description = "提交摘要任务到RabbitMQ，立即返回jobId")
+    @Operation(summary = "异步文档摘要", description = "持久化摘要任务并返回 jobId；可用 Idempotency-Key 重试同一请求")
     public Result<AsyncAIJobVO> submitSummarize(
             @RequestBody TextSummarizeDTO dto,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key,
             @Parameter(description = "选择AI模型（可选，默认qwen3.6-plus）",
                     in = ParameterIn.QUERY,
                     schema = @Schema(allowableValues = {"qwen3.6-plus", "glm-5", "kimi-k2.5", "MiniMax-M2.5"},
                             defaultValue = "qwen3.6-plus"))
             @RequestParam(required = false) String model) {
+        if (acceptSummaries) {
+            return Result.success(summaries.submit(dto, model, requestUserContext.getRequiredUserId(), key));
+        }
         return Result.success(asyncAIJobService.submit("summarize", dto, model, requestUserContext.getRequiredUserId()));
     }
 
@@ -91,6 +118,9 @@ public class AsyncAIController {
     @Operation(summary = "查询异步任务", description = "根据jobId查询任务状态和执行结果")
     public Result<AsyncAIJobVO> getJob(
             @Parameter(description = "异步任务ID") @PathVariable String jobId) {
+        if (jobId.startsWith("sum-")) {
+            return Result.success(summaries.get(jobId, requestUserContext.getRequiredUserId(), requestUserContext.isAdmin()));
+        }
         AsyncAIJobVO job = asyncAIJobService.getJob(
                 jobId,
                 requestUserContext.getRequiredUserId(),

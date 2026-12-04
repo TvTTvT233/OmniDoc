@@ -167,9 +167,12 @@
           </div>
         </div>
 
-        <div class="sidebar-section" v-if="aiSummary">
+        <div class="sidebar-section" v-if="!isChatMode">
           <div class="section-title"><el-icon><Document /></el-icon> ✨ 智能摘要</div>
           <div class="summary-text preserve-format">{{ aiSummary }}</div>
+          <span role="status">{{ summaryStatus }}</span>
+          <el-button v-if="summaryRetry" @click="resumeSummary">继续上次摘要</el-button>
+          <el-button :disabled="summaryBusy" @click="generateDocSummary(getBody(), true)">重新生成摘要</el-button>
           <div class="keywords-area" v-loading="keywordsLoading">
             <el-tag
                 v-for="(tag, index) in keywords"
@@ -311,6 +314,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { fileApi } from '../../api/file'
 import { userApi } from '../../api/user'
 import { docApi } from '../../api/document'
+import { decodeJwt } from '../../utils/jwt'
 import { aiApi } from '../../api/ai'
 import { agentApi } from '../../api/agent'
 import request from '../../utils/request'
@@ -438,7 +442,8 @@ onMounted(() => {
       const content = paperElement.innerHTML
       // 带上默认模型提取关键词和摘要
       refreshKeywords(content)
-      generateDocSummary(content)
+      if (summaryIntent) resumeSummary()
+      else generateDocSummary(content)
     }
   })
 })
@@ -467,18 +472,76 @@ const refreshKeywords = async (content) => {
   }
 }
 
-// 改造自动摘要函数：把 currentModel 传给后端
-const generateDocSummary = async (content) => {
-  if (!content) return
+const summaryOwner = decodeJwt(localStorage.getItem('accessToken') || '')?.userId || currentUserId.value
+const summaryStorage = `summary.v1.${summaryOwner}.${docId}`
+const summaryStatus = ref('')
+const summaryBusy = ref(false)
+const summaryRetry = ref(false)
+let summaryIntent
+let activeSummary
+try { summaryIntent = JSON.parse(sessionStorage.getItem(summaryStorage)) } catch { /* unavailable storage */ }
+
+function persistSummary() {
   try {
-    const plainText = content.replace(/<[^>]+>/g, '').trim()
-    const res = await aiApi.summarizeText(plainText, 200, currentModel.value)
-    if (res?.data?.summary) {
-      aiSummary.value = res.data.summary
-    }
-  } catch (e) {
-    console.error('摘要生成失败', e)
+    if (summaryIntent) sessionStorage.setItem(summaryStorage, JSON.stringify(summaryIntent))
+    else sessionStorage.removeItem(summaryStorage)
+  } catch { /* In-memory recovery remains available. */ }
+}
+
+function generateDocSummary(content, regenerate = false) {
+  const text = content?.replace(/<[^>]+>/g, '').trim()
+  if (!text) return
+  if (activeSummary && regenerate) return activeSummary
+  if (!regenerate && summaryIntent?.content === text && summaryIntent.model === currentModel.value) {
+    return resumeSummary()
   }
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
+  summaryIntent = {key, content: text, maxLength: 200, model: currentModel.value}
+  activeSummary = null
+  persistSummary()
+  return resumeSummary()
+}
+
+function resumeSummary() {
+  if (activeSummary || !summaryIntent) return activeSummary
+  const intent = summaryIntent
+  summaryBusy.value = true
+  summaryRetry.value = false
+  summaryStatus.value = '正在生成摘要'
+  activeSummary = (async () => {
+    try {
+      if (!intent.jobId) {
+        const reply = await aiApi.submitSummary(intent)
+        if (!reply.data?.jobId) throw new Error('未收到作业编号')
+        intent.jobId = reply.data.jobId
+        if (intent !== summaryIntent) return
+        persistSummary()
+      }
+      const result = await aiApi.pollSummary(intent.jobId)
+      if (intent !== summaryIntent) return
+      aiSummary.value = result.summary
+      summaryStatus.value = ''
+      summaryIntent = null
+      persistSummary()
+    } catch (error) {
+      if (intent !== summaryIntent) return
+      const code = error.response?.status
+      if (code === 409 || code === 400 || error.terminal) {
+        summaryStatus.value = code === 409 ? '摘要请求键冲突，请重新生成' : error.message
+        summaryIntent = null
+        persistSummary()
+      } else {
+        summaryStatus.value = intent.jobId ? '查询中断，可继续查询' : '提交结果未知，可重试上次请求'
+        summaryRetry.value = true
+      }
+    } finally {
+      if (!summaryIntent || intent === summaryIntent) {
+        activeSummary = null
+        summaryBusy.value = false
+      }
+    }
+  })()
+  return activeSummary
 }
 
 // 当用户手动切换模型时，立刻重新触发当前文档的摘要和关键词刷新

@@ -24,6 +24,10 @@ public class ChatService {
      * @param prompt 用户提示词
      * @return 响应内容
      */
+    public String callSummary(String prompt, String modelCode) {
+        return aiServiceFactory.getService(ModelType.fromCode(modelCode)).callSummary(prompt);
+    }
+
     public String callChatApi(String prompt) {
         return callChatApiWithModelType(prompt, null);
     }
