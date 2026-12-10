@@ -61,7 +61,8 @@ public class SummaryWorker {
 
     record Task(String id, int execution, TextSummarizeDTO dto, String model, long waitMs) {}
 
-    @RabbitListener(queues = AiRabbitMQConfig.SUMMARY_QUEUE, containerFactory = "summaryListenerFactory", ackMode = "MANUAL", messageConverter = "summaryWireConverter")
+    @RabbitListener(queues = AiRabbitMQConfig.SUMMARY_QUEUE, containerFactory = "summaryListenerFactory",
+            concurrency = "${ai.summary.concurrency:1}", ackMode = "MANUAL", messageConverter = "summaryWireConverter")
     public void receive(Message message, Channel channel) throws IOException {
         long tag = message.getMessageProperties().getDeliveryTag();
         String event = new String(message.getBody(), StandardCharsets.US_ASCII);
