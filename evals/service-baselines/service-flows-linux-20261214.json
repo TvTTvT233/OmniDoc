@@ -1,0 +1,178 @@
+{
+  "report": {
+    "schemaVersion": 1,
+    "mode": "service-flows-v1",
+    "runId": "20261214T145237Z-65db9a56",
+    "createdAtUtc": "2026-12-14T14:52:37.912581+00:00",
+    "commit": "5b33484995f7ac1bada2f77e77926e0c28d1217a",
+    "dirty": false,
+    "contract": {
+      "runnerOs": "Linux",
+      "digest": "236624b684a43f43cde4cf33e316dbf340187be417c753574160d95a7c5f1bb5"
+    },
+    "modelBoundary": "DISABLED_WITH_SYNTHETIC_EMBEDDING",
+    "usage": null,
+    "cases": [
+      {
+        "id": "document",
+        "title": "文档更新、索引与历史引用",
+        "status": "PASS",
+        "reason": null,
+        "durationMs": 2867.072,
+        "checks": [
+          {
+            "name": "parse-exact-text",
+            "passed": true
+          },
+          {
+            "name": "initial-index-ready",
+            "passed": true
+          },
+          {
+            "name": "old-generation-never-queryable-after-save",
+            "passed": true
+          },
+          {
+            "name": "historical-reference-exact",
+            "passed": true
+          },
+          {
+            "name": "new-version-published",
+            "passed": true
+          },
+          {
+            "name": "new-segments-version",
+            "passed": true
+          },
+          {
+            "name": "reference-owner-isolated",
+            "passed": true
+          }
+        ],
+        "productionRunIds": [],
+        "runIdPolicy": "NOT_APPLICABLE"
+      },
+      {
+        "id": "review",
+        "title": "材料缺件、整改与复审",
+        "status": "PASS",
+        "reason": null,
+        "durationMs": 2607.175,
+        "checks": [
+          {
+            "name": "review-worker-success",
+            "passed": true
+          },
+          {
+            "name": "missing-material-detected",
+            "passed": true
+          },
+          {
+            "name": "dual-evidence-present",
+            "passed": true
+          },
+          {
+            "name": "old-report-outdated",
+            "passed": true
+          },
+          {
+            "name": "review-worker-success",
+            "passed": true
+          },
+          {
+            "name": "supplement-clears-findings",
+            "passed": true
+          },
+          {
+            "name": "report-owner-isolated",
+            "passed": true
+          }
+        ],
+        "productionRunIds": [
+          "review:job-d365857c-8220-4fd7-a1cb-5a3c425c2926",
+          "review:job-7895fd0f-9220-4661-a221-05cc8b6ed0fa"
+        ],
+        "runIdPolicy": "REQUIRED"
+      },
+      {
+        "id": "isolation",
+        "title": "重复请求与用户隔离",
+        "status": "PASS",
+        "reason": null,
+        "durationMs": 337.843,
+        "checks": [
+          {
+            "name": "deterministic-agent-completed",
+            "passed": true
+          },
+          {
+            "name": "duplicate-same-run",
+            "passed": true
+          },
+          {
+            "name": "payload-conflict",
+            "passed": true
+          },
+          {
+            "name": "task-owner-isolated",
+            "passed": true
+          },
+          {
+            "name": "durable-jdbc-result",
+            "passed": true
+          }
+        ],
+        "productionRunIds": [
+          "agent:c19157b6-108c-45a2-83df-4ad140d5ffae"
+        ],
+        "runIdPolicy": "REQUIRED"
+      },
+      {
+        "id": "restart",
+        "title": "审批等待跨进程重启",
+        "status": "PASS",
+        "reason": null,
+        "durationMs": 15463.858,
+        "checks": [
+          {
+            "name": "approval-required",
+            "passed": true
+          },
+          {
+            "name": "approval-persisted-before-restart",
+            "passed": true
+          },
+          {
+            "name": "different-process-same-artifact",
+            "passed": true
+          },
+          {
+            "name": "same-approval-restored",
+            "passed": true
+          },
+          {
+            "name": "approval-cancelled",
+            "passed": true
+          },
+          {
+            "name": "cancelled-state-persisted",
+            "passed": true
+          },
+          {
+            "name": "late-confirm-no-write",
+            "passed": true
+          }
+        ],
+        "productionRunIds": [
+          "agent:e1fcb454-c5c8-4dde-83b5-8449def922e9"
+        ],
+        "runIdPolicy": "REQUIRED"
+      }
+    ],
+    "gate": "PASS"
+  },
+  "acceptance": {
+    "reportDigest": "a21ab69567eec0bc23a8d836a71feb0004d44c34361953e7876b35db9e55397e",
+    "acceptedAtUtc": "2026-12-14T15:00:58.440268+00:00"
+  }
+}

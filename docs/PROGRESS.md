@@ -1,5 +1,12 @@
 # OmniDoc 项目进展
 
+## 2026-12-14 远端主分支推送验收与 Linux 服务流程基线更新
+
+- 已将合并候选 `5b33484` 快进推送至 `origin/main`（本地保留 `backup/initial-main` 指向原 `56e9ceb`）。
+- 远端 `Deterministic evaluations`（运行 `49310082865`）两个 Job（Windows 30/30 组件评测与基线对比、Node 22 前端回归与生产构建）均 `success` 全绿通过。
+- 远端 `Service flow evaluations`（运行 `49310083008`）在 Ubuntu 隔离环境中完成依赖初始化（含 `40-summary-schema.sql`）、五服务构建与就绪、四条真实 HTTP 旅程（26/26 检查项 `PASS`，含同包重启恢复）及安全报告上传（产物 `16765122710` / `service-flows-49310083008-1`，ZIP SHA-256 `aa56e2830b87aeb5ab77cbf8ddc7cf72e1ecac190bb5388a39af5a80ad30c5d4`）；仅最后与旧 `service-flows-linux-20261120.json` 比较因 `019910b` 更新过 `ServiceFlowEvaluationApplication.java` 改变 `contract.digest` 而失败。
+- 核验下载产物 SHA-256、ZIP 单文件边界、schema、提交与契约指纹一致后，新建不可变基线 `evals/service-baselines/service-flows-linux-20261214.json`（保留旧基线），记录审核来源 `docs/evals/LINUX-BASELINE-2026-12-14.md`，更新 `.github/workflows/service-flows.yml` 并推送验证双工作流全绿。
+
 ## 2026-12-14 双主线本地整合、首页文档重写与主分支候选更新（未推送）
 
 - 以 `feature/case-memory-v2`（`81283cb`）为基线，在隔离工作树整合 `async-summary/reliable-delivery`（`3f7657d`）中的可靠异步摘要投递引擎（`SummaryJobs`、`SummaryDelivery`、`SummaryWorker`、`ai-service/schema/summary.sql`、`SummaryRollbackTest`、`tools/summary/*`）、编辑器选区非破坏性改写预览（`selectionRewrite.js`、`EditorView.vue`、`selectionRewrite.baseline-state.test.js`）以及旧快照离线迁移工具目录 `tools/document-migration/*`；保留主线 A 已建立的 `document-service` 不可变快照、`expectedVersion` 乐观并发、同事务 RAG Generation 失效调度与结构化证据坐标契约，同时将 `sum-*` 任务接入 `AsyncAIJobService.findOwned` 与 `AsyncTaskRunAdapter` 持久化投影。
