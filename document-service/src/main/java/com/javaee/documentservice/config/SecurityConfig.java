@@ -32,7 +32,6 @@ public class SecurityConfig {
                 .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**", "/api-docs/**").permitAll()
                 .requestMatchers("/internal/index/**").permitAll()
                 .requestMatchers("/api/documents/**").authenticated()
-                .requestMatchers("/ws/**", "/ws/collaborate/**").permitAll()
                 .anyRequest().authenticated()
             )
             .exceptionHandling(errors -> errors.authenticationEntryPoint((request,response,error) -> {

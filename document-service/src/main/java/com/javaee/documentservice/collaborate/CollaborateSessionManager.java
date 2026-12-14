@@ -1,99 +1,226 @@
 package com.javaee.documentservice.collaborate;
 
-import com.javaee.common.utils.RedisUtils;
+import com.javaee.documentservice.collaborate.DocumentCollaborationEvent.OnlineCollaborator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 
+/**
+ * 基于 Redis ZSet 的跨实例权威在线协作者状态管理。
+ * Key: collaborate:presence:{documentId}
+ * Member: {userId}:{userName}
+ * Score: 过期时间戳（毫秒），配合 Key 级 TTL 兜底，彻底消除单机本地 Map 不一致。
+ */
 @Component
 public class CollaborateSessionManager {
 
     private static final Logger log = LoggerFactory.getLogger(CollaborateSessionManager.class);
 
-    private static final String REDIS_DOC_USERS_PREFIX = "collaborate:doc:users:";
-    private static final String REDIS_USER_DOC_PREFIX = "collaborate:user:doc:";
-    private static final long SESSION_TIMEOUT_MINUTES = 30;
+    public static final String PRESENCE_KEY_PREFIX = "collaborate:presence:";
+    public static final long DEFAULT_PRESENCE_TTL_MS = 75_000L;
+    private static final Duration KEY_EXPIRE_TTL = Duration.ofMinutes(5);
 
-    private final Map<String, Set<String>> localDocumentUsers = new ConcurrentHashMap<>();
-    private final Map<String, String> localUserDocuments = new ConcurrentHashMap<>();
+    private final StringRedisTemplate stringRedisTemplate;
+    private final long presenceTtlMillis;
+    private Clock clock;
 
     @Autowired
-    private RedisUtils redisUtils;
-
-    public void userJoinDocument(String documentId, String userId, String userName) {
-        localDocumentUsers.computeIfAbsent(documentId, k -> ConcurrentHashMap.newKeySet()).add(userId);
-        localUserDocuments.put(userId, documentId);
-
-        String redisKey = REDIS_DOC_USERS_PREFIX + documentId;
-        redisUtils.hSet(redisKey, userId, userName);
-        redisUtils.expire(redisKey, SESSION_TIMEOUT_MINUTES, TimeUnit.MINUTES);
-
-        String userDocKey = REDIS_USER_DOC_PREFIX + userId;
-        redisUtils.set(userDocKey, documentId, SESSION_TIMEOUT_MINUTES, TimeUnit.MINUTES);
-
-        log.info("用户加入文档协同: userId={}, userName={}, documentId={}, 当前在线人数={}",
-                userId, userName, documentId, getOnlineUserCount(documentId));
+    public CollaborateSessionManager(@Autowired(required = false) StringRedisTemplate stringRedisTemplate) {
+        this(stringRedisTemplate, DEFAULT_PRESENCE_TTL_MS, Clock.systemUTC());
     }
 
-    public void userLeaveDocument(String documentId, String userId) {
-        Set<String> users = localDocumentUsers.get(documentId);
-        if (users != null) {
-            users.remove(userId);
-            if (users.isEmpty()) {
-                localDocumentUsers.remove(documentId);
-            }
+    public CollaborateSessionManager(
+            StringRedisTemplate stringRedisTemplate,
+            long presenceTtlMillis,
+            Clock clock
+    ) {
+        this.stringRedisTemplate = stringRedisTemplate;
+        this.presenceTtlMillis = presenceTtlMillis > 0 ? presenceTtlMillis : DEFAULT_PRESENCE_TTL_MS;
+        this.clock = clock != null ? clock : Clock.systemUTC();
+    }
+
+    public void setClock(Clock clock) {
+        if (clock != null) {
+            this.clock = clock;
         }
-        localUserDocuments.remove(userId);
+    }
 
-        String redisKey = REDIS_DOC_USERS_PREFIX + documentId;
-        redisUtils.hDelete(redisKey, userId);
+    public List<OnlineCollaborator> userJoinDocument(String documentId, String userId, String userName) {
+        if (isBlank(documentId) || isBlank(userId)) {
+            return Collections.emptyList();
+        }
+        String safeUserId = sanitizeId(userId);
+        String safeUserName = sanitizeUserName(userName, safeUserId);
+        if (stringRedisTemplate == null) {
+            return List.of(new OnlineCollaborator(safeUserId, safeUserName));
+        }
 
-        log.info("用户离开文档协同: userId={}, documentId={}, 当前在线人数={}",
-                userId, documentId, getOnlineUserCount(documentId));
+        String key = PRESENCE_KEY_PREFIX + documentId;
+        String member = encodeMember(safeUserId, safeUserName);
+        long now = clock.millis();
+        double expireAt = (double) (now + presenceTtlMillis);
+
+        try {
+            ZSetOperations<String, String> zset = stringRedisTemplate.opsForZSet();
+            zset.removeRangeByScore(key, Double.NEGATIVE_INFINITY, (double) now);
+
+            Set<String> existing = zset.range(key, 0, -1);
+            if (existing != null) {
+                String prefix = safeUserId + ":";
+                for (String item : existing) {
+                    if (item != null && item.startsWith(prefix) && !item.equals(member)) {
+                        zset.remove(key, item);
+                    }
+                }
+            }
+
+            zset.add(key, member, expireAt);
+            stringRedisTemplate.expire(key, KEY_EXPIRE_TTL);
+            return readActiveFromZSet(zset, key);
+        } catch (RuntimeException ex) {
+            log.warn("event=COLLAB_PRESENCE_JOIN_DEGRADED documentId={} userId={}", documentId, safeUserId);
+            return List.of(new OnlineCollaborator(safeUserId, safeUserName));
+        }
+    }
+
+    public List<OnlineCollaborator> refreshUserPresence(String documentId, String userId, String userName) {
+        return userJoinDocument(documentId, userId, userName);
+    }
+
+    public List<OnlineCollaborator> userLeaveDocument(String documentId, String userId) {
+        if (isBlank(documentId) || isBlank(userId) || stringRedisTemplate == null) {
+            return Collections.emptyList();
+        }
+        String safeUserId = sanitizeId(userId);
+        String key = PRESENCE_KEY_PREFIX + documentId;
+        long now = clock.millis();
+
+        try {
+            ZSetOperations<String, String> zset = stringRedisTemplate.opsForZSet();
+            zset.removeRangeByScore(key, Double.NEGATIVE_INFINITY, (double) now);
+
+            Set<String> existing = zset.range(key, 0, -1);
+            if (existing != null && !existing.isEmpty()) {
+                String prefix = safeUserId + ":";
+                List<Object> toRemove = new ArrayList<>();
+                for (String item : existing) {
+                    if (item != null && item.startsWith(prefix)) {
+                        toRemove.add(item);
+                    }
+                }
+                if (!toRemove.isEmpty()) {
+                    zset.remove(key, toRemove.toArray());
+                }
+            }
+
+            List<OnlineCollaborator> remaining = readActiveFromZSet(zset, key);
+            if (remaining.isEmpty()) {
+                stringRedisTemplate.delete(key);
+            } else {
+                stringRedisTemplate.expire(key, KEY_EXPIRE_TTL);
+            }
+            return remaining;
+        } catch (RuntimeException ex) {
+            log.warn("event=COLLAB_PRESENCE_LEAVE_DEGRADED documentId={} userId={}", documentId, safeUserId);
+            return Collections.emptyList();
+        }
+    }
+
+    public List<OnlineCollaborator> getOnlineCollaborators(String documentId) {
+        if (isBlank(documentId) || stringRedisTemplate == null) {
+            return Collections.emptyList();
+        }
+        String key = PRESENCE_KEY_PREFIX + documentId;
+        long now = clock.millis();
+
+        try {
+            ZSetOperations<String, String> zset = stringRedisTemplate.opsForZSet();
+            zset.removeRangeByScore(key, Double.NEGATIVE_INFINITY, (double) now);
+            return readActiveFromZSet(zset, key);
+        } catch (RuntimeException ex) {
+            log.warn("event=COLLAB_PRESENCE_QUERY_DEGRADED documentId={}", documentId);
+            return Collections.emptyList();
+        }
     }
 
     public Set<String> getDocumentOnlineUsers(String documentId) {
-        Set<String> localUsers = localDocumentUsers.get(documentId);
-        if (localUsers != null && !localUsers.isEmpty()) {
-            return localUsers;
+        List<OnlineCollaborator> collaborators = getOnlineCollaborators(documentId);
+        if (collaborators.isEmpty()) {
+            return Collections.emptySet();
         }
-
-        Map<Object, Object> redisUsers = redisUtils.hGetAll(REDIS_DOC_USERS_PREFIX + documentId);
-        if (redisUsers != null) {
-            Set<String> userIds = ConcurrentHashMap.newKeySet();
-            for (Object key : redisUsers.keySet()) {
-                userIds.add(key.toString());
-            }
-            return userIds;
+        Set<String> ids = new LinkedHashSet<>();
+        for (OnlineCollaborator collaborator : collaborators) {
+            ids.add(collaborator.getUserId());
         }
-        return Set.of();
+        return Collections.unmodifiableSet(ids);
     }
 
     public int getOnlineUserCount(String documentId) {
-        Set<String> localUsers = localDocumentUsers.get(documentId);
-        if (localUsers != null) {
-            return localUsers.size();
-        }
-        return 0;
+        return getOnlineCollaborators(documentId).size();
     }
 
-    public String getUserCurrentDocument(String userId) {
-        String docId = localUserDocuments.get(userId);
-        if (docId != null) {
-            return docId;
+    private List<OnlineCollaborator> readActiveFromZSet(ZSetOperations<String, String> zset, String key) {
+        Set<String> activeMembers = zset.range(key, 0, -1);
+        if (activeMembers == null || activeMembers.isEmpty()) {
+            return Collections.emptyList();
         }
-        Object redisDocId = redisUtils.get(REDIS_USER_DOC_PREFIX + userId);
-        return redisDocId != null ? redisDocId.toString() : null;
+        Map<String, OnlineCollaborator> deduplicated = new LinkedHashMap<>();
+        for (String raw : activeMembers) {
+            OnlineCollaborator parsed = decodeMember(raw);
+            if (parsed != null) {
+                deduplicated.put(parsed.getUserId(), parsed);
+            }
+        }
+        return List.copyOf(deduplicated.values());
     }
 
-    public void refreshSession(String documentId) {
-        String redisKey = REDIS_DOC_USERS_PREFIX + documentId;
-        redisUtils.expire(redisKey, SESSION_TIMEOUT_MINUTES, TimeUnit.MINUTES);
+    static String encodeMember(String userId, String userName) {
+        return userId + ":" + userName;
+    }
+
+    static OnlineCollaborator decodeMember(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        int sep = raw.indexOf(':');
+        if (sep <= 0) {
+            String trimmed = raw.trim();
+            return new OnlineCollaborator(trimmed, "User-" + trimmed);
+        }
+        String uid = raw.substring(0, sep).trim();
+        String uname = raw.substring(sep + 1).trim();
+        if (uid.isEmpty()) {
+            return null;
+        }
+        return new OnlineCollaborator(uid, uname.isEmpty() ? "User-" + uid : uname);
+    }
+
+    private static String sanitizeId(String userId) {
+        return userId.trim().replace(":", "_").replaceAll("[\\r\\n]", "");
+    }
+
+    private static String sanitizeUserName(String userName, String fallbackUserId) {
+        if (userName == null || userName.isBlank()) {
+            return "User-" + fallbackUserId;
+        }
+        String cleaned = userName.replaceAll("[\\r\\n]", "").trim();
+        return cleaned.isEmpty() ? "User-" + fallbackUserId : cleaned;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }
