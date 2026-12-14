@@ -84,7 +84,18 @@
                     <el-icon><Check /></el-icon> 任务执行成功
                   </div>
 
-                  <div v-if="msg.actionResult.type === 'document-write'" class="doc-write-card"
+                  <section v-if="msg.actionResult.type === 'selection-rewrite'" class="rewrite-preview" aria-label="选区改写建议">
+                <strong>原文</strong><p>{{ msg.actionResult.original || '未定位选区' }}</p>
+                <strong>改写建议</strong><p>{{ msg.actionResult.suggestion }}</p>
+                <template v-if="msg.actionResult.state === 'conflict'">
+                  <p role="status">原选区已变化，请在正文中重新选择要替换的文字。</p>
+                  <el-button size="small" :disabled="!selectedText" @click="retargetRewrite(msg.actionResult)">使用当前选区</el-button>
+                </template>
+                <el-button v-if="msg.actionResult.state === 'preview'" size="small" type="primary" :disabled="!canEditDocument" @click="confirmRewrite(msg.actionResult)">应用改写</el-button>
+                <el-button v-if="['preview','conflict'].includes(msg.actionResult.state)" size="small" @click="finishRewrite(msg.actionResult, 'discarded')">放弃建议</el-button>
+                <span v-else role="status">{{ msg.actionResult.state === 'applied' ? '改写已应用' : '已放弃建议' }}</span>
+              </section>
+              <div v-else-if="msg.actionResult.type === 'document-write'" class="doc-write-card"
                        style="display: flex; align-items: center; gap: 12px; background: #f4f9f4; padding: 12px 16px; border-radius: 8px;">
                     <el-icon size="28" color="#35a853"><Document /></el-icon>
                     <div>
@@ -186,10 +197,15 @@
           </div>
         </div>
 
-        <div class="sidebar-section" v-if="aiSummary || keywordsError || summaryError || keywords.length">
+        <div class="sidebar-section" v-if="!isChatMode && (aiSummary || keywordsError || summaryError || summaryStatus || keywords.length)">
           <div class="section-title"><el-icon><Document /></el-icon> ✨ 智能摘要</div>
-          <p v-if="summaryError" role="alert">{{ summaryError }} <el-button link @click="generateDocSummary(currentDocumentText())">重试摘要</el-button></p>
+          <p v-if="summaryError" role="alert">{{ summaryError }} <el-button link @click="generateDocSummary(currentDocumentText(), true)">重试摘要</el-button></p>
           <div class="summary-text preserve-format">{{ aiSummary }}</div>
+          <span v-if="summaryStatus" role="status">{{ summaryStatus }}</span>
+          <div v-if="docLoaded && !docError" style="margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap;">
+            <el-button v-if="summaryRetry" size="small" @click="resumeSummary">继续上次摘要</el-button>
+            <el-button size="small" :disabled="summaryBusy" @click="generateDocSummary(currentDocumentText(), true)">重新生成摘要</el-button>
+          </div>
           <div class="keywords-area" v-loading="keywordsLoading">
             <p v-if="keywordsError" role="alert">{{ keywordsError }} <el-button link @click="refreshKeywords(currentDocumentText())">重试关键词</el-button></p>
             <el-tag
@@ -213,12 +229,12 @@
           <p v-if="docError" class="document-load-error" role="alert">{{ docError }} <el-button link @click="loadDocData">重试读取文档</el-button></p>
           <p v-if="docLoaded && parseState === 'FAILED'" class="document-load-error" role="alert">原文件解析失败，原文件仍保留；请在知识分段面板重试解析，或编辑后显式保存。</p>
           <p v-else-if="docLoaded && snapshotState === 'MIGRATION_REQUIRED'" role="status">这是旧版文档，请核对正文并保存后再用于知识问答。</p>
-          <div class="paper preserve-format" :contenteditable="canEditDocument" v-html="docContent" @mouseup="handleTextSelection" @input="handleInput"></div>
+          <div ref="paper" class="paper preserve-format" :contenteditable="canEditDocument" v-html="docContent" @mouseup="handleTextSelection" @keyup="handleTextSelection" @input="handleInput"></div>
         </div>
 
         <transition name="el-zoom-in-center">
           <div v-if="showAiBall" class="ai-float-ball" :style="ballStyle">
-            <div class="ball-inner">
+            <div class="ball-inner" @mousedown.prevent>
               <div class="menu-opt" @click.stop="askAiWithContext('润色')"><el-icon><MagicStick /></el-icon> 润色</div>
               <el-divider direction="vertical" />
               <div class="menu-opt" @click.stop="askAiWithContext('纠错')"><el-icon><Aim /></el-icon> 纠错</div>
@@ -269,7 +285,18 @@
               <div style="font-size: 12px; color: #8f959e; margin-bottom: 8px; display: flex; align-items: center; gap: 4px;">
                 <el-icon><Check /></el-icon> 执行结果
               </div>
-              <div v-if="msg.actionResult.type === 'document-write'" class="doc-write-card"
+              <section v-if="msg.actionResult.type === 'selection-rewrite'" class="rewrite-preview" aria-label="选区改写建议">
+                <strong>原文</strong><p>{{ msg.actionResult.original || '未定位选区' }}</p>
+                <strong>改写建议</strong><p>{{ msg.actionResult.suggestion }}</p>
+                <template v-if="msg.actionResult.state === 'conflict'">
+                  <p role="status">原选区已变化，请在正文中重新选择要替换的文字。</p>
+                  <el-button size="small" :disabled="!selectedText" @click="retargetRewrite(msg.actionResult)">使用当前选区</el-button>
+                </template>
+                <el-button v-if="msg.actionResult.state === 'preview'" size="small" type="primary" :disabled="!canEditDocument" @click="confirmRewrite(msg.actionResult)">应用改写</el-button>
+                <el-button v-if="['preview','conflict'].includes(msg.actionResult.state)" size="small" @click="finishRewrite(msg.actionResult, 'discarded')">放弃建议</el-button>
+                <span v-else role="status">{{ msg.actionResult.state === 'applied' ? '改写已应用' : '已放弃建议' }}</span>
+              </section>
+              <div v-else-if="msg.actionResult.type === 'document-write'" class="doc-write-card"
                    style="display: flex; align-items: center; gap: 10px; background: #f4f9f4; padding: 10px; border-radius: 6px;">
                 <el-icon size="24" color="#35a853"><Document /></el-icon>
                 <div>
@@ -365,7 +392,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, nextTick, onBeforeUnmount, watch } from 'vue'
+import { ref, reactive, computed, markRaw, onMounted, nextTick, onBeforeUnmount, watch } from 'vue'
+import { captureSelection, resolveSelection, replaceSelection, suggestionText } from './selectionRewrite'
 import { useRoute, useRouter } from 'vue-router'
 import { fileApi } from '../../api/file'
 import { userApi } from '../../api/user'
@@ -444,6 +472,8 @@ const chatHistory = computed(() => {
   return items
 })
 const showAiBall = ref(false); const ballStyle = reactive({ top: '0px', left: '0px' }); const selectedText = ref('')
+const paper = ref(null)
+let selectedAnchor = null
 const showHistory = ref(false); const versionList = ref([])
 const keywords = ref([]); const keywordsLoading = ref(false); const isRagMode = ref(false)
 const textStats = ref(null)
@@ -563,7 +593,8 @@ onMounted(async () => {
       const content = paperElement.innerHTML
       // 带上默认模型提取关键词和摘要
       refreshKeywords(content)
-      generateDocSummary(content)
+      if (summaryIntent) resumeSummary()
+      else generateDocSummary(content)
     }
   })
 })
@@ -595,21 +626,96 @@ const refreshKeywords = async (content) => {
   }
 }
 
-// 改造自动摘要函数：把 currentModel 传给后端
-const generateDocSummary = async (content) => {
-  if (!content) return
-  summaryError.value = ''
+const summaryStorage = `summary.v1.${authenticatedUserId}.${docId}`
+const summaryStatus = ref('')
+const summaryBusy = ref(false)
+const summaryRetry = ref(false)
+let summaryIntent = null
+let activeSummary = null
+try { summaryIntent = JSON.parse(sessionStorage.getItem(summaryStorage)) } catch { /* unavailable storage */ }
+
+function persistSummary() {
   try {
-    const plainText = content.replace(/<[^>]+>/g, '').trim()
-    const res = await aiApi.summarizeText(plainText, 200, currentModel.value)
-    if (res?.data?.summary) {
-      aiSummary.value = res.data.summary
-    } else {
-      throw new Error('Invalid summary response')
+    if (summaryIntent) sessionStorage.setItem(summaryStorage, JSON.stringify(summaryIntent))
+    else sessionStorage.removeItem(summaryStorage)
+  } catch { /* In-memory recovery remains available. */ }
+}
+
+const generateDocSummary = async (content, regenerate = false) => {
+  if (!content) return
+  const plainText = content.replace(/<[^>]+>/g, '').trim()
+  if (!plainText) return
+  summaryError.value = ''
+
+  if (typeof aiApi.submitSummary !== 'function' || typeof aiApi.pollSummary !== 'function') {
+    try {
+      const res = await aiApi.summarizeText(plainText, 200, currentModel.value)
+      if (res?.data?.summary) {
+        aiSummary.value = res.data.summary
+      } else {
+        throw new Error('Invalid summary response')
+      }
+    } catch {
+      summaryError.value = aiSummary.value ? '摘要更新失败，下方保留上次结果。' : '摘要生成失败，尚无结果。'
     }
-  } catch {
-    summaryError.value = aiSummary.value ? '摘要更新失败，下方保留上次结果。' : '摘要生成失败，尚无结果。'
+    return
   }
+
+  if (activeSummary && regenerate) return activeSummary
+  if (!regenerate && summaryIntent?.content === plainText && summaryIntent.model === currentModel.value) {
+    return resumeSummary()
+  }
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
+  summaryIntent = { key, content: plainText, maxLength: 200, model: currentModel.value }
+  activeSummary = null
+  persistSummary()
+  return resumeSummary()
+}
+
+function resumeSummary() {
+  if (activeSummary || !summaryIntent) return activeSummary
+  const intent = summaryIntent
+  summaryBusy.value = true
+  summaryRetry.value = false
+  summaryError.value = ''
+  summaryStatus.value = '正在生成摘要'
+  activeSummary = (async () => {
+    try {
+      if (!intent.jobId) {
+        const reply = await aiApi.submitSummary(intent)
+        if (!reply?.data?.jobId) throw new Error('未收到作业编号')
+        intent.jobId = reply.data.jobId
+        if (intent !== summaryIntent) return
+        persistSummary()
+      }
+      const result = await aiApi.pollSummary(intent.jobId)
+      if (intent !== summaryIntent) return
+      if (!result?.summary) throw Object.assign(new Error('摘要生成失败'), { terminal: true })
+      aiSummary.value = result.summary
+      summaryStatus.value = ''
+      summaryError.value = ''
+      summaryIntent = null
+      persistSummary()
+    } catch (error) {
+      if (intent !== summaryIntent) return
+      const code = error?.response?.status
+      if (code === 409 || code === 400 || error?.terminal) {
+        summaryStatus.value = code === 409 ? '摘要请求键冲突，请重新生成' : (error?.message || '')
+        summaryError.value = aiSummary.value ? '摘要更新失败，下方保留上次结果。' : '摘要生成失败，尚无结果。'
+        summaryIntent = null
+        persistSummary()
+      } else {
+        summaryStatus.value = intent.jobId ? '查询中断，可继续查询' : '提交结果未知，可重试上次请求'
+        summaryRetry.value = true
+      }
+    } finally {
+      if (!summaryIntent || intent === summaryIntent) {
+        activeSummary = null
+        summaryBusy.value = false
+      }
+    }
+  })()
+  return activeSummary
 }
 
 // 当用户手动切换模型时，立刻重新触发当前文档的摘要和关键词刷新
@@ -629,6 +735,7 @@ const handleSend = async () => {
 
   const q = userMsg.value
   const pendingSelectedText = selectedText.value
+  const requestAnchor = selectedAnchor
   const frontendWriteIntent = shouldWriteToCurrentDocument(q, pendingSelectedText)
   const frontendWriteMode = inferFrontendWriteMode(q, pendingSelectedText)
   const frontendDeleteIntent = shouldDeleteCurrentDocument(q)
@@ -707,7 +814,7 @@ const handleSend = async () => {
       } })
     }
 
-    const writeResult = await applyFrontendWriteFromToolResults(agentResult.toolResults, originalContent)
+    const writeResult = await applyFrontendWriteFromToolResults(agentResult.toolResults, originalContent, requestAnchor)
     const fileResult = parseToolResults(agentResult.toolResults)
     latestActionResult.value = writeResult || fileResult
     pendingPreview.value = null
@@ -780,7 +887,7 @@ const inferFrontendWriteMode = (message, selection = '') => {
 }
 
 const appliedFrontendActions = new Set()
-const applyFrontendWriteFromToolResults = async (toolResults, originalContent) => {
+const applyFrontendWriteFromToolResults = async (toolResults, originalContent, requestAnchor = null) => {
   if (!toolResults || !Array.isArray(toolResults) || isChatMode.value) return null
 
   const target = toolResults.find(tr => {
@@ -790,6 +897,20 @@ const applyFrontendWriteFromToolResults = async (toolResults, originalContent) =
   if (!target) return null
 
   const data = target.data || {}
+  if (data.content && (requestAnchor || data.writeMode === 'replace-selection')) {
+    const paperElement = paper.value || document.querySelector('.paper')
+    if (!paperElement) return null
+    const suggestion = suggestionText(data)
+    if (!suggestion.trim()) return null
+    const located = resolveSelection(paperElement, requestAnchor)
+    return {
+      type: 'selection-rewrite',
+      anchor: located ? requestAnchor : null,
+      original: requestAnchor?.original || data.selectionText || '',
+      suggestion,
+      state: located ? 'preview' : 'conflict'
+    }
+  }
   const { checkFrontendAction } = await import('../../api/frontendAction')
   const validate = () => checkFrontendAction(data, {
     documentId: docId, version: savedVersion.value, content: document.querySelector('.paper')?.innerHTML || '',
@@ -1149,12 +1270,47 @@ const handleDownload = async () => {
   finally { isSaving.value = false }
 }
 
+const finishRewrite = (proposal, state) => {
+  proposal.state = state
+  proposal.anchor = null
+}
+
+const retargetRewrite = (proposal) => {
+  const paperElement = paper.value || document.querySelector('.paper')
+  if (proposal.state !== 'conflict' || !resolveSelection(paperElement, selectedAnchor)) {
+    ElMessage.warning('请重新选中正文中的文字')
+    return
+  }
+  proposal.anchor = selectedAnchor
+  proposal.original = selectedAnchor.original
+  proposal.state = 'preview'
+  clearSelection()
+}
+
+const confirmRewrite = (proposal) => {
+  const paperElement = paper.value || document.querySelector('.paper')
+  if (!canEditDocument.value || proposal.state !== 'preview' || !paperElement) return
+  const range = resolveSelection(paperElement, proposal.anchor)
+  if (!range) {
+    finishRewrite(proposal, 'conflict')
+    return
+  }
+  replaceSelection(range, proposal.suggestion)
+  finishRewrite(proposal, 'applied')
+  paperElement.dispatchEvent(new Event('input', { bubbles: true }))
+  refreshKeywords(paperElement.innerHTML)
+  generateDocSummary(paperElement.innerHTML)
+}
+
 const handleTextSelection = () => {
-  const s = window.getSelection(); const t = s.toString().trim()
-  if (t && s.rangeCount > 0) {
-    selectedText.value = t; const r = s.getRangeAt(0).getBoundingClientRect()
+  const paperElement = paper.value || document.querySelector('.paper')
+  const anchor = captureSelection(paperElement, window.getSelection())
+  if (anchor) {
+    selectedAnchor = markRaw(anchor)
+    selectedText.value = anchor.original
+    const r = anchor.range.getBoundingClientRect()
     ballStyle.top = `${r.top - 55}px`; ballStyle.left = `${r.left + r.width / 2}px`; showAiBall.value = true
-  } else { showAiBall.value = false }
+  } else { clearSelection() }
 }
 
 const downloadBlob = (blob, fileName) => {
@@ -1337,7 +1493,7 @@ const askAiWithContext = (type) => {
   handleSend()
 }
 const handleScroll = () => { if(showAiBall.value) showAiBall.value = false }
-const clearSelection = () => { selectedText.value = ''; showAiBall.value = false }
+const clearSelection = () => { selectedAnchor = null; selectedText.value = ''; showAiBall.value = false }
 const handleInput = () => {
   draftContent.value = document.querySelector('.paper')?.innerHTML ?? draftContent.value
   saveStatusText.value = isDirty.value ? '修改未保存' : '已同步'
@@ -1572,6 +1728,7 @@ const scrollToBottom = () => { nextTick(() => {
 .chat-area { flex-grow: 1; padding: 20px; overflow-y: auto; background: #fafbfc; display: flex; flex-direction: column; }
 .chat-bubble { max-width: 90%; padding: 12px 16px; border-radius: 14px; margin-bottom: 16px; font-size: 14px; box-shadow: 0 2px 8px rgba(0,0,0,0.04); }
 .chat-bubble.ai { background: #fff; border: 1px solid #dee0e3; align-self: flex-start; border-bottom-left-radius: 2px;}
+.rewrite-preview p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 12px; }
 .chat-bubble.user { background: #3370ff; color: #fff; align-self: flex-end; margin-left: auto; border-bottom-right-radius: 2px;}
 .summary-box { background: #fff; padding: 18px; border-radius: 12px; border: 1px solid #e1eaff; border-left: 5px solid #3370ff; margin: 15px; box-shadow: 0 4px 12px rgba(51,112,255,0.06); }
 .input-area { flex-shrink: 0; padding: 20px; border-top: 1px solid #f0f0f0; background: #fff; }

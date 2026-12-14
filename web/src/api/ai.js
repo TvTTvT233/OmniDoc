@@ -50,6 +50,11 @@ export const aiApi = {
         }))
     },
 
+    submitSummary: ({content, maxLength, model, key}) => request.post('/ai/async/summarize', {content, maxLength}, {
+        params: {model}, headers: {'Idempotency-Key': key}
+    }),
+    pollSummary: jobId => createAsyncJobRunner({getJob: getAsyncJob, timeoutMs: 300000}).poll(jobId),
+
     // 针对选中文本进行总结/润色 (单次调用，不需要记忆)
     summarizeText: (content, maxLength = 200, model) => {
         return runAsyncJob(() => request.post('/ai/async/summarize', { content, maxLength }, {

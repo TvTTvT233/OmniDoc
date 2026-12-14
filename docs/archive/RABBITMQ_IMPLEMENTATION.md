@@ -1,4 +1,6 @@
-# RabbitMQ 消息队列功能实现文档
+# RabbitMQ 消息队列功能实现文档（早期原型归档）
+
+> **归档说明**：本文档记录的是项目早期原型阶段（2026-04）的基础消息队列连通性说明，不代表当前主线架构或运行配置。当前所有环境凭据均通过环境变量注入；生产级可靠异步投递（Transactional Outbox、`FOR UPDATE SKIP LOCKED`、Publisher Confirm、租约与 `execution` Fencing Token）及持久化任务账本实现请参见 [README.md](../../README.md)、[tools/summary/README.md](../../tools/summary/README.md) 与 [docs/PROGRESS.md](../PROGRESS.md)。
 
 ## 概述
 

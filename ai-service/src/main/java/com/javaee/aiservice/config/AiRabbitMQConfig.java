@@ -6,7 +6,11 @@ import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
+import org.springframework.boot.autoconfigure.amqp.SimpleRabbitListenerContainerFactoryConfigurer;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
+import org.springframework.amqp.support.converter.SimpleMessageConverter;
+import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -31,6 +35,33 @@ public class AiRabbitMQConfig {
     }
 
     @Bean
+    public SimpleMessageConverter summaryWireConverter() {
+        return new SimpleMessageConverter();
+    }
+
+    @Bean
+    public SimpleRabbitListenerContainerFactory summaryListenerFactory(
+            SimpleRabbitListenerContainerFactoryConfigurer configurer, ConnectionFactory connection) {
+        var factory = new SimpleRabbitListenerContainerFactory();
+        configurer.configure(factory, connection);
+        factory.setPrefetchCount(1);
+        return factory;
+    }
+
+    public static final String SUMMARY_QUEUE = "ai.summary.v1.queue";
+    public static final String SUMMARY_KEY = "ai.summary.v1";
+
+    @Bean
+    public Queue summaryQueue() {
+        return new Queue(SUMMARY_QUEUE, true);
+    }
+
+    @Bean
+    public Binding summaryBinding() {
+        return BindingBuilder.bind(summaryQueue()).to(aiExchange()).with(SUMMARY_KEY);
+    }
+
+    @Bean
     public Queue aiModelRequestQueue() {
         return new Queue(AI_MODEL_REQUEST_QUEUE, true, false, false);
     }
@@ -43,6 +74,7 @@ public class AiRabbitMQConfig {
     }
 
     @Bean
+    @Primary
     public Jackson2JsonMessageConverter aiJackson2JsonMessageConverter() {
         return new Jackson2JsonMessageConverter();
     }

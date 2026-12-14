@@ -18,6 +18,7 @@ services:
       - ./docker/mysql-init/10-user-schema.sql:/docker-entrypoint-initdb.d/10-user-schema.sql:ro
       - ./file-service/src/main/resources/file.sql:/docker-entrypoint-initdb.d/20-file-schema.sql:ro
       - ./document-service/src/main/resources/document.sql:/docker-entrypoint-initdb.d/30-document-schema.sql:ro
+      - ./ai-service/schema/summary.sql:/docker-entrypoint-initdb.d/40-summary-schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
       interval: 5s

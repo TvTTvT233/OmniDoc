@@ -1,4 +1,6 @@
-# RabbitMQ 消息队列功能验证报告
+# RabbitMQ 消息队列功能验证报告（早期原型归档）
+
+> **归档说明**：本文档记录的是项目早期原型阶段（2026-04）的队列连通性自检快照，已归档留存。当前主线的可靠投递故障矩阵、数据库/进程崩溃恢复及端到端隔离服务评测结果请参见 [tools/summary/README.md](../../tools/summary/README.md)、[evals/README.md](../../evals/README.md) 与 [docs/PROGRESS.md](../PROGRESS.md)。
 
 ## 验证时间
 

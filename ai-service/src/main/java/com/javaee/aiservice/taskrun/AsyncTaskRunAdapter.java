@@ -18,7 +18,8 @@ public class AsyncTaskRunAdapter {
         String raw = job.getStatus();
         String state = status(raw);
         Map<String, Object> result = map(job.getResult());
-        boolean durable="JDBC".equals(result.get("runtimePersistence"));
+        boolean durable = (job.getJobId() != null && job.getJobId().startsWith("sum-"))
+                || "JDBC".equals(result.get("runtimePersistence"));
         String traceId = job.getTraceId();
         if (traceId == null && "agent".equals(job.getType())) traceId = text(result.get("traceId"));
         String business = "agent".equals(job.getType()) ? text(result.get("status")) : null;

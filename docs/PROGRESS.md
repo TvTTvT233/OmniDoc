@@ -1,5 +1,12 @@
 # OmniDoc 项目进展
 
+## 2026-12-14 双主线本地整合、首页文档重写与主分支候选更新（未推送）
+
+- 以 `feature/case-memory-v2`（`81283cb`）为基线，在隔离工作树整合 `async-summary/reliable-delivery`（`3f7657d`）中的可靠异步摘要投递引擎（`SummaryJobs`、`SummaryDelivery`、`SummaryWorker`、`ai-service/schema/summary.sql`、`SummaryRollbackTest`、`tools/summary/*`）、编辑器选区非破坏性改写预览（`selectionRewrite.js`、`EditorView.vue`、`selectionRewrite.baseline-state.test.js`）以及旧快照离线迁移工具目录 `tools/document-migration/*`；保留主线 A 已建立的 `document-service` 不可变快照、`expectedVersion` 乐观并发、同事务 RAG Generation 失效调度与结构化证据坐标契约，同时将 `sum-*` 任务接入 `AsyncAIJobService.findOwned` 与 `AsyncTaskRunAdapter` 持久化投影。
+- 将根目录早期原型文档 `RABBITMQ_IMPLEMENTATION.md` 与 `RABBITMQ_VERIFICATION_REPORT.md` 归档至 `docs/archive/` 并补充归档边界说明；重写首页 `README.md`，补充双 GitHub Actions 工作流状态徽章、系统架构图、五阶段演进路线图、关键源码索引及验证边界说明。
+- 本地验证结果（均无外部模型调用）：Java 17 全模块（7 模块）`test-compile` 通过；后端 `ai-service` 与 `document-service` 受影响回归（`SummaryRollbackTest`、`AsyncAIJobListenerTest`、`*TaskRun*Test`、`AgentControllerTest`、`DocumentServiceImplTest`）35/35 通过，失败/错误/跳过均 0；Python 评测与运行时辅助测试 52/52 通过；30 项确定性业务组件评测 30/30 通过（`gate=PASS`），因合并新增测试类改变测试目录 `fixtureDigest`，在干净提交上显式审阅接收新基线 `deterministic-v1-harness-20261214`（旧基线保留）并完成 `compare` 验证通过；前端 `asyncJob.test.mjs` 3/3、`test:memory-contract` 25/25、`test:memory-ui` 11/11、`test:memory-baseline` 6/6、`test:baseline-state`（含新增选区改写 4 项与 `startup` 1 项）161/161 及 Vite 生产构建通过；两套静态敏感信息门禁扫描通过，`git diff --check` 通过。
+- 边界与下一步：本次未启动真实 Docker 五服务联调、未执行真实浏览器 E2E、未调用外部远程模型 API；本地 `main` 已指向本次合并验证提交，尚未执行 `git push`，待人工复核本地差异与提交图谱后再推送远端并观察 GitHub Actions 实际执行结果。
+
 ## 2026-12-02 案例回顾 T5 指代修复
 
 - 独立验收在 08324b8 发现四项回执中“倒数第二项”误取正数第二项。现在先按回执恢复当页展示顺序，再从指定方向计数。完整问句中的否定、排除、多目标和未支持的相对描述进入澄清。

@@ -30,6 +30,8 @@ public class AsyncAIJobService {
     private RabbitTemplate rabbitTemplate;
     @Autowired(required=false)
     private com.javaee.aiservice.taskrun.recovery.AgentRunStore durableStore;
+    @Autowired(required=false)
+    private SummaryJobs summaryJobs;
     @Autowired
     private com.javaee.aiservice.agent.execution.AgentExecutionService agentExecutionService;
 
@@ -96,6 +98,13 @@ public class AsyncAIJobService {
     }
 
     public java.util.Optional<AsyncAIJobVO> findOwned(String jobId, String userId) {
+        if (jobId != null && jobId.startsWith("sum-") && summaryJobs != null && userId != null) {
+            try {
+                return java.util.Optional.of(summaryJobs.get(jobId, userId, false));
+            } catch (IllegalArgumentException | SecurityException e) {
+                return java.util.Optional.empty();
+            }
+        }
         AsyncAIJobVO job = load(jobId);
         return job != null && userId != null && userId.equals(job.getUserId())
                 ? java.util.Optional.of(job) : java.util.Optional.empty();

@@ -6,6 +6,10 @@ public interface AIService {
     
     String callChat(String prompt);
     
+    default String callSummary(String prompt) {
+        return callChat(prompt);
+    }
+
     ModelType getModelType();
     
     boolean isAvailable();
