@@ -1,5 +1,6 @@
 package com.javaee.user.controller;
 
+import com.javaee.common.constant.CommonConstant;
 import com.javaee.common.model.Result;
 import com.javaee.user.dto.LoginDTO;
 import com.javaee.user.dto.RegisterDTO;
@@ -95,13 +96,17 @@ public class UserController {
 
     /**
      * 登出
+     * @param authHeader Authorization 请求头
+     * @param refreshToken 刷新令牌（可选）
      * @return 登出结果
      */
     @PostMapping("/logout")
-    @Operation(summary = "用户登出", description = "用户登出操作")
-    public Result<Void> logout() {
+    @Operation(summary = "用户登出", description = "用户登出操作，吊销当前访问令牌并可选吊销刷新令牌")
+    public Result<Void> logout(
+            @RequestHeader(value = CommonConstant.TOKEN_HEADER, required = false) String authHeader,
+            @Parameter(description = "刷新令牌（可选）") @RequestParam(required = false) String refreshToken) {
         log.info("用户登出");
-        // 前端清除本地存储的令牌
+        userService.logout(authHeader, refreshToken);
         return Result.success();
     }
 }
