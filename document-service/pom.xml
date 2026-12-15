@@ -135,10 +135,10 @@
             <version>5.8.0</version>
         </dependency>
 
-        <!-- WebSocket 实时协同编辑 -->
+        <!-- Spring Web (REST + SSE 实时协同通知) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-websocket</artifactId>
+            <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
     </dependencies>
 

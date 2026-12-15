@@ -38,6 +38,19 @@
         <div class="info-row">
           <el-icon><User /></el-icon>
           <span>{{ userName }} (我)</span>
+          <el-tag v-if="onlineUsers.length > 0" size="small" type="info" round>
+            在线 {{ onlineUsers.length }} 人
+          </el-tag>
+        </div>
+        <div class="online-list" v-if="onlineUsers.length > 0">
+          <span
+            v-for="item in onlineUsers"
+            :key="item.userId"
+            class="online-badge"
+            :style="{ borderColor: item.color, color: item.color }"
+          >
+            {{ item.userName }}
+          </span>
         </div>
         <div class="info-row">
           <el-icon><Clock /></el-icon>
@@ -45,7 +58,7 @@
         </div>
         <div class="info-row">
           <el-icon><Refresh /></el-icon>
-          <span>每 2 秒自动拉取远程更新</span>
+          <span>SSE 实时版本通知（30 秒兜底校验）</span>
         </div>
         <div class="info-row">
           <el-icon><Upload /></el-icon>
@@ -106,6 +119,7 @@ const collaboratorRole = ref('editor')
 const granting = ref(false)
 
 const {
+  onlineUsers,
   isConnected,
   isCollaborating,
   connectionError,
@@ -264,6 +278,21 @@ onUnmounted(() => {
 .info-row .el-icon {
   color: #3370ff;
   font-size: 14px;
+}
+
+.online-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.online-badge {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #3370ff;
+  background: #f8faff;
 }
 
 .no-collab {

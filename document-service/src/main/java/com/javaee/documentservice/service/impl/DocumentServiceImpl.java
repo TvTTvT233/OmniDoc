@@ -2,6 +2,8 @@ package com.javaee.documentservice.service.impl;
 
 import com.javaee.common.exception.BusinessException;
 import com.javaee.documentservice.client.FileServiceClient;
+import com.javaee.documentservice.collaborate.DocumentCollaborationEvent;
+import com.javaee.documentservice.collaborate.DocumentEventBroadcaster;
 import com.javaee.documentservice.dto.DocumentCreateDTO;
 import com.javaee.documentservice.dto.DocumentQueryDTO;
 import com.javaee.documentservice.dto.DocumentUpdateDTO;
@@ -63,6 +65,9 @@ public class DocumentServiceImpl implements DocumentService {
 
     @Autowired
     private DocumentIndexService indexService;
+
+    @Autowired(required = false)
+    private DocumentEventBroadcaster eventBroadcaster;
 
     /**
      * 创建文档
@@ -168,6 +173,8 @@ public class DocumentServiceImpl implements DocumentService {
         indexService.snapshotAndSchedule(document,format,content,migrating?"MIGRATION_CHECKPOINT":dto.getChangeLog(),userId,DocumentParserUtil.EXPLICIT_CONTENT_VERSION);
         documentMapper.updateById(document);
         mirrorAfterCommit(document,content);
+        publishCollaborationEventAfterCommit(DocumentCollaborationEvent.versionUpdated(
+                document.getId(), document.getVersion(), userId, System.currentTimeMillis()));
 
         DocumentVO vo = convertToVO(document);
         vo.setContent(content);
@@ -189,6 +196,8 @@ public class DocumentServiceImpl implements DocumentService {
         document.setUpdateTime(LocalDateTime.now());
         indexService.invalidate(document);
         documentMapper.updateById(document);
+        publishCollaborationEventAfterCommit(DocumentCollaborationEvent.documentDeleted(
+                document.getId(), document.getVersion(), userId, System.currentTimeMillis()));
         // Keep originals and version snapshots. Vector cleanup is a durable task, not a rollback-prone remote delete.
     }
 
@@ -289,6 +298,8 @@ public class DocumentServiceImpl implements DocumentService {
         indexService.copyStructure(document,versionNumber);
         documentMapper.updateById(document);
         mirrorAfterCommit(document,version.getContent());
+        publishCollaborationEventAfterCommit(DocumentCollaborationEvent.versionUpdated(
+                document.getId(), document.getVersion(), userId, System.currentTimeMillis()));
 
         DocumentVO vo = convertToVO(document);
         // Return the exact raw content of the selected immutable snapshot.
@@ -305,6 +316,12 @@ public class DocumentServiceImpl implements DocumentService {
                 catch(RuntimeException ignored) { log.warn("派生MinIO副本写入失败，数据库权威快照已保存: documentId={}",d.getId()); }
             }
         });
+    }
+
+    private void publishCollaborationEventAfterCommit(DocumentCollaborationEvent event) {
+        if (eventBroadcaster != null) {
+            eventBroadcaster.publishAfterCommit(event);
+        }
     }
 
     @Override
@@ -325,6 +342,8 @@ public class DocumentServiceImpl implements DocumentService {
         indexService.snapshotAndSchedule(d,"PLAIN_TEXT",content,"重新解析原始文件",userId,structure.blocks().isEmpty()?DocumentParserUtil.STRICT_PARSER_VERSION:com.javaee.documentservice.consistency.StructuredDocument.VERSION);
         indexService.attachStructure(d,structure);
         documentMapper.updateById(d);mirrorAfterCommit(d,content);
+        publishCollaborationEventAfterCommit(DocumentCollaborationEvent.versionUpdated(
+                d.getId(), d.getVersion(), userId, System.currentTimeMillis()));
         DocumentVO vo=convertToVO(d);vo.setContent(content);return vo;
     }
 
