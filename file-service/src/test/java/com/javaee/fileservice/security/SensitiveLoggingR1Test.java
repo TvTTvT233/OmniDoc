@@ -2,7 +2,6 @@ package com.javaee.fileservice.security;
 
 import com.javaee.fileservice.FileServiceApplication;
 import com.javaee.fileservice.config.FileStorageConfig;
-import com.javaee.fileservice.listener.FileMessageListener;
 import com.javaee.fileservice.mapper.FileMetadataMapper;
 import com.javaee.fileservice.service.impl.FileMetadataServiceImpl;
 import org.junit.jupiter.api.Test;
@@ -17,9 +16,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -61,28 +58,17 @@ class SensitiveLoggingR1Test {
     }
 
     @Test
-    void messageListenerDoesNotLogPayloadValues(CapturedOutput output) {
-        String markerOne = "r1-file-" + UUID.randomUUID();
-        String markerTwo = "r1-name-" + UUID.randomUUID();
-        String markerThree = "r1-user-" + UUID.randomUUID();
-        Map<String, Object> message = new HashMap<>();
-        message.put("fileId", markerOne);
-        message.put("fileName", markerTwo);
-        message.put("fileSize", 17L);
-        message.put("userId", markerThree);
-
-        FileMessageListener listener = new FileMessageListener();
-        listener.handleFileUploadMessage(message);
-        listener.handleFileDownloadMessage(message);
-
-        assertThat(output).doesNotContain(markerOne, markerTwo, markerThree);
+    void retiredMessageListenerDoesNotRemainAsPayloadLoggingSurface() {
+        assertThat(Files.exists(sourceRoot().resolve("com/javaee/fileservice/listener/FileMessageListener.java")))
+                .isFalse();
+        assertThat(Files.exists(sourceRoot().resolve("com/javaee/fileservice/util/RabbitMQUtil.java")))
+                .isFalse();
     }
 
     @Test
     void hardenedOutputCallsContainNoSensitiveArgumentsOrExceptionBodies() throws IOException {
         for (String relative : List.of(
                 "com/javaee/fileservice/controller/FileController.java",
-                "com/javaee/fileservice/listener/FileMessageListener.java",
                 "com/javaee/fileservice/service/impl/FileMetadataServiceImpl.java",
                 "com/javaee/fileservice/service/impl/FileServiceImpl.java")) {
             String source = Files.readString(sourceRoot().resolve(relative));
