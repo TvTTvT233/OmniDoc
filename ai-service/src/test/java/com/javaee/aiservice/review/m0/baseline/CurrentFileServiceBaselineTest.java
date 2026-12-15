@@ -57,8 +57,8 @@ class CurrentFileServiceBaselineTest {
                 .contains("private String storageVersion")
                 .contains("private String contentSignature");
         assertThat(legacyImplementation)
-                .contains("fileMetadata.setOriginalFileName(fileName)")
-                .contains("fileMetadata.setFileSize(file.getSize())")
+                .contains("fileMetadata.setOriginalFileName(")
+                .contains("fileMetadata.setFileSize(writtenBytes)")
                 .contains("fileMetadata.setObjectKey(storageFileName)")
                 .doesNotContain("setMd5(", "SHA-256", "SHA256");
         assertThat(ownedImplementation)
@@ -90,8 +90,9 @@ class CurrentFileServiceBaselineTest {
                 .contains("获取文件名失败，返回 fileId 作为降级值")
                 .contains("return ResponseEntity.ok(fileId)");
         assertThat(implementation)
-                .contains("数据库不可用，跳过元数据保存")
-                .contains("return fileId");
+                .contains("saveMetadataOrCompensate")
+                .contains("compensateDeleteStoredObject")
+                .doesNotContain("数据库不可用，跳过元数据保存");
     }
 
     @Test
