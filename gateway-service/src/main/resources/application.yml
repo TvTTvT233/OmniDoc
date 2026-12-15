@@ -30,23 +30,9 @@ spring:
   data:
     redis:
       host: ${REDIS_HOST:infra_redis}
-      port: 6379
-      password: ${REDIS_PASSWORD}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
       database: 0
-
-  rabbitmq:
-    host: ${RABBITMQ_HOST:infra_rabbitmq}
-    port: 5672
-    username: ${RABBITMQ_USERNAME}
-    password: ${RABBITMQ_PASSWORD}
-    virtual-host: /
-    listener:
-      simple:
-        concurrency: 1
-        max-concurrency: 10
-        prefetch: 1
-        auto-startup: true
-        default-requeue-rejected: false
 
 server:
   port: 8080
@@ -58,14 +44,14 @@ logging:
     org.springframework.cloud.gateway: info
     org.springframework.cloud.alibaba.sentinel: info
 
-# 容器网络模式路由配置（使用Docker内部服务名称）
+# 默认使用服务发现负载均衡（lb://），亦可通过环境变量覆盖
 gateway:
   route:
-    user-uri: http://user:8081
-    file-uri: http://file:8082
-    ai-uri: http://ai:8083
-    ai-ws-uri: ws://ai:8083
-    document-uri: http://document:8084
+    user-uri: ${GATEWAY_USER_URI:lb://user}
+    file-uri: ${GATEWAY_FILE_URI:lb://file}
+    ai-uri: ${GATEWAY_AI_URI:lb://ai}
+    ai-ws-uri: ${GATEWAY_AI_WS_URI:lb:ws://ai}
+    document-uri: ${GATEWAY_DOCUMENT_URI:lb://document}
 
 custom:
   jwt:

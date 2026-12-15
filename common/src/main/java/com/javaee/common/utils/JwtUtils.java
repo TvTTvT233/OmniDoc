@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * @author qxk
@@ -23,8 +24,8 @@ public class JwtUtils {
             "omnidoc-development-secret-change-before-production";
     private static final SecretKey KEY = Keys.hmacShaKeyFor(
             resolveSecretKey().getBytes(StandardCharsets.UTF_8));
-    private static final long TOKEN_EXPIRATION = 30 * 60 * 1000;
-    private static final long REFRESH_TOKEN_EXPIRATION = 7 * 24 * 60 * 60 * 1000;
+    private static final long TOKEN_EXPIRATION = 30L * 60 * 1000;
+    private static final long REFRESH_TOKEN_EXPIRATION = 7L * 24 * 60 * 60 * 1000;
 
     private static String resolveSecretKey() {
         String secret = System.getenv("OMNIDOC_JWT_SECRET");
@@ -41,6 +42,8 @@ public class JwtUtils {
         Map<String, Object> claims = new HashMap<>();
         claims.put(CommonConstant.TOKEN_CLAIM_USER_ID, userId);
         claims.put(CommonConstant.TOKEN_CLAIM_USERNAME, username);
+        claims.put(CommonConstant.TOKEN_CLAIM_TYPE, CommonConstant.TOKEN_TYPE_ACCESS);
+        claims.put(CommonConstant.TOKEN_CLAIM_JTI, UUID.randomUUID().toString());
         return generateToken(claims, TOKEN_EXPIRATION);
     }
 
@@ -56,6 +59,8 @@ public class JwtUtils {
         claims.put(CommonConstant.TOKEN_CLAIM_USER_ID, userId);
         claims.put(CommonConstant.TOKEN_CLAIM_USERNAME, username);
         claims.put(CommonConstant.TOKEN_CLAIM_ROLE, role);
+        claims.put(CommonConstant.TOKEN_CLAIM_TYPE, CommonConstant.TOKEN_TYPE_ACCESS);
+        claims.put(CommonConstant.TOKEN_CLAIM_JTI, UUID.randomUUID().toString());
         return generateToken(claims, TOKEN_EXPIRATION);
     }
 
@@ -67,6 +72,8 @@ public class JwtUtils {
     public static String generateRefreshToken(Long userId) {
         Map<String, Object> claims = new HashMap<>();
         claims.put(CommonConstant.TOKEN_CLAIM_USER_ID, userId);
+        claims.put(CommonConstant.TOKEN_CLAIM_TYPE, CommonConstant.TOKEN_TYPE_REFRESH);
+        claims.put(CommonConstant.TOKEN_CLAIM_JTI, UUID.randomUUID().toString());
         return generateToken(claims, REFRESH_TOKEN_EXPIRATION);
     }
 
@@ -88,7 +95,7 @@ public class JwtUtils {
     }
 
     /**
-     * 解析令牌
+     * 解析令牌（保留原有签名向后兼容）
      * @param token 令牌
      * @return 声明
      */
@@ -105,7 +112,33 @@ public class JwtUtils {
     }
 
     /**
-     * 验证令牌
+     * 解析并强校验访问令牌（typ == "access"）
+     * @param token 访问令牌
+     * @return 声明
+     */
+    public static Claims parseAccessToken(String token) {
+        Claims claims = parseToken(token);
+        if (!CommonConstant.TOKEN_TYPE_ACCESS.equals(claims.get(CommonConstant.TOKEN_CLAIM_TYPE))) {
+            throw new TokenException(ErrorCodeEnum.TOKEN_ERROR);
+        }
+        return claims;
+    }
+
+    /**
+     * 解析并强校验刷新令牌（typ == "refresh"）
+     * @param token 刷新令牌
+     * @return 声明
+     */
+    public static Claims parseRefreshToken(String token) {
+        Claims claims = parseToken(token);
+        if (!CommonConstant.TOKEN_TYPE_REFRESH.equals(claims.get(CommonConstant.TOKEN_CLAIM_TYPE))) {
+            throw new TokenException(ErrorCodeEnum.TOKEN_ERROR);
+        }
+        return claims;
+    }
+
+    /**
+     * 验证令牌（保留原有签名向后兼容）
      * @param token 令牌
      * @return 是否有效
      */
@@ -116,6 +149,16 @@ public class JwtUtils {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /**
+     * 获取令牌唯一标识 jti
+     * @param token 令牌
+     * @return jti
+     */
+    public static String getJti(String token) {
+        Claims claims = parseToken(token);
+        return claims.get(CommonConstant.TOKEN_CLAIM_JTI, String.class);
     }
 
     /**

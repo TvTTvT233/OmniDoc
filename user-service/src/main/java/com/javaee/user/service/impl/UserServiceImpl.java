@@ -1,6 +1,7 @@
 package com.javaee.user.service.impl;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.javaee.common.constant.CommonConstant;
 import com.javaee.common.constant.ErrorCodeEnum;
 import com.javaee.common.exception.BusinessException;
 import com.javaee.common.utils.JwtUtils;
@@ -12,12 +13,18 @@ import com.javaee.user.mapper.UserMapper;
 import com.javaee.user.service.UserService;
 import com.javaee.user.vo.LoginVO;
 import com.javaee.user.vo.UserVO;
+import io.jsonwebtoken.Claims;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
+
 import java.time.LocalDateTime;
+import java.util.Date;
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 
 /**
  * @author qxk
@@ -27,11 +34,16 @@ import java.time.LocalDateTime;
 @Service
 public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements UserService {
 
+    private static final long REFRESH_TOKEN_TTL_DAYS = 7L;
+
     @Autowired
     private UserMapper userMapper;
 
     @Autowired
     private BCryptPasswordEncoder passwordEncoder;
+
+    @Autowired
+    private StringRedisTemplate stringRedisTemplate;
 
     @Override
     public LoginVO login(LoginDTO loginDTO) {
@@ -46,7 +58,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         }
 
         // 校验状态
-        if (user.getStatus() == 0) {
+        if (Integer.valueOf(0).equals(user.getStatus())) {
             throw new BusinessException(ErrorCodeEnum.PERMISSION_ERROR);
         }
 
@@ -55,9 +67,16 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             throw new BusinessException(ErrorCodeEnum.PASSWORD_ERROR);
         }
 
-        // 生成令牌
+        // 生成令牌并持久化 RefreshToken 会话
         String accessToken = JwtUtils.generateToken(user.getId(), user.getUsername(), user.getRole());
         String refreshToken = JwtUtils.generateRefreshToken(user.getId());
+        String refreshJti = JwtUtils.getJti(refreshToken);
+        stringRedisTemplate.opsForValue().set(
+                CommonConstant.REDIS_AUTH_REFRESH_PREFIX + refreshJti,
+                String.valueOf(user.getId()),
+                REFRESH_TOKEN_TTL_DAYS,
+                TimeUnit.DAYS
+        );
 
         // 构建响应
         LoginVO loginVO = new LoginVO();
@@ -119,7 +138,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     @Override
     public UserVO getUserById(Long id) {
         ValidateUtils.notNull(id, "用户ID不能为空");
-        User user = getById(id);
+        User user = findUserById(id);
         if (user == null) {
             throw new BusinessException(ErrorCodeEnum.USER_NOT_FOUND);
         }
@@ -131,17 +150,84 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     @Override
     public String refreshToken(String refreshToken) {
         ValidateUtils.notEmpty(refreshToken, "刷新令牌不能为空");
+
+        Claims claims;
         try {
-            // 解析刷新令牌
-            Long userId = JwtUtils.getUserId(refreshToken);
-            User user = getById(userId);
-            if (user == null) {
-                throw new BusinessException(ErrorCodeEnum.USER_NOT_FOUND);
-            }
-            // 生成新的访问令牌
-            return JwtUtils.generateToken(user.getId(), user.getUsername(), user.getRole());
+            claims = JwtUtils.parseRefreshToken(refreshToken);
         } catch (Exception e) {
             throw new BusinessException(ErrorCodeEnum.TOKEN_ERROR);
         }
+
+        Long userId = claims.get(CommonConstant.TOKEN_CLAIM_USER_ID, Long.class);
+        String refreshJti = claims.get(CommonConstant.TOKEN_CLAIM_JTI, String.class);
+        if (userId == null || refreshJti == null || refreshJti.isBlank()) {
+            throw new BusinessException(ErrorCodeEnum.TOKEN_ERROR);
+        }
+
+        String refreshKey = CommonConstant.REDIS_AUTH_REFRESH_PREFIX + refreshJti;
+        String storedUserId = stringRedisTemplate.opsForValue().get(refreshKey);
+        if (storedUserId == null || !storedUserId.equals(String.valueOf(userId))) {
+            throw new BusinessException(ErrorCodeEnum.TOKEN_ERROR);
+        }
+
+        User user = findUserById(userId);
+        if (user == null) {
+            stringRedisTemplate.delete(refreshKey);
+            throw new BusinessException(ErrorCodeEnum.USER_NOT_FOUND);
+        }
+        if (Integer.valueOf(0).equals(user.getStatus())) {
+            stringRedisTemplate.delete(refreshKey);
+            throw new BusinessException(ErrorCodeEnum.PERMISSION_ERROR);
+        }
+
+        return JwtUtils.generateToken(user.getId(), user.getUsername(), user.getRole());
+    }
+
+    @Override
+    public void logout(String authHeader, String refreshToken) {
+        Claims accessClaims;
+        try {
+            String accessToken = JwtUtils.extractToken(authHeader);
+            accessClaims = JwtUtils.parseAccessToken(accessToken);
+        } catch (Exception e) {
+            throw new BusinessException(ErrorCodeEnum.TOKEN_ERROR);
+        }
+
+        Long accessUserId = accessClaims.get(CommonConstant.TOKEN_CLAIM_USER_ID, Long.class);
+        String accessJti = accessClaims.get(CommonConstant.TOKEN_CLAIM_JTI, String.class);
+        Date expiration = accessClaims.getExpiration();
+        if (accessJti != null && !accessJti.isBlank() && expiration != null) {
+            long ttlMs = expiration.getTime() - System.currentTimeMillis();
+            if (ttlMs > 0) {
+                stringRedisTemplate.opsForValue().set(
+                        CommonConstant.REDIS_AUTH_BLACKLIST_PREFIX + accessJti,
+                        "1",
+                        ttlMs,
+                        TimeUnit.MILLISECONDS
+                );
+            }
+        }
+
+        if (refreshToken != null && !refreshToken.isBlank()) {
+            String rawRefresh = refreshToken.trim();
+            if (rawRefresh.startsWith(CommonConstant.TOKEN_PREFIX)) {
+                rawRefresh = rawRefresh.substring(CommonConstant.TOKEN_PREFIX.length()).trim();
+            }
+            try {
+                Claims refreshClaims = JwtUtils.parseRefreshToken(rawRefresh);
+                Long refreshUserId = refreshClaims.get(CommonConstant.TOKEN_CLAIM_USER_ID, Long.class);
+                String refreshJti = refreshClaims.get(CommonConstant.TOKEN_CLAIM_JTI, String.class);
+                if (refreshJti != null && !refreshJti.isBlank()
+                        && (accessUserId == null || Objects.equals(accessUserId, refreshUserId))) {
+                    stringRedisTemplate.delete(CommonConstant.REDIS_AUTH_REFRESH_PREFIX + refreshJti);
+                }
+            } catch (Exception e) {
+                log.warn("登出时忽略无效的刷新令牌清理");
+            }
+        }
+    }
+
+    private User findUserById(Long id) {
+        return userMapper != null ? userMapper.selectById(id) : getById(id);
     }
 }

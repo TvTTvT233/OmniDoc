@@ -1,174 +1,197 @@
 package com.javaee.gateway.filter;
 
+import com.javaee.common.constant.CommonConstant;
 import com.javaee.common.utils.JwtUtils;
-import com.javaee.gateway.config.RabbitMQConfig;
-import com.javaee.gateway.util.RabbitMQUtil;
+import io.jsonwebtoken.Claims;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
-import java.time.LocalDateTime;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Set;
 import java.util.UUID;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 
 /**
- * JWT鉴权全局过滤器
+ * JWT鉴权全局过滤器（非阻塞 SLF4J 日志 + 请求头清洗 + 精确白名单 + 单次验签 + Redis 黑名单校验）
  */
 @Slf4j
 @Component
 public class AuthGlobalFilter implements GlobalFilter, Ordered {
 
-    @Autowired
-    private RabbitMQUtil rabbitMQUtil;
+    public static final String HEADER_USER_ID = "X-User-Id";
+    public static final String HEADER_USERNAME = "X-Username";
+    public static final String HEADER_ROLE = "X-Role";
+    public static final String ATTR_AUTHENTICATED_USER_ID = AuthGlobalFilter.class.getName() + ".authenticatedUserId";
 
-    // 不需要鉴权的路径
-    private static final List<String> WHITE_LIST = List.of(
+    private static final Duration REDIS_CHECK_TIMEOUT = Duration.ofSeconds(2);
+
+    // 精确免认证白名单（仅允许 POST 访问登录、注册、刷新令牌）
+    private static final Set<String> WHITE_LIST_POST_PATHS = Set.of(
             "/api/users/login",
             "/api/users/register",
-            "/api/users/refresh",
-            "/api/users/**"
+            "/api/users/refresh"
     );
+
+    private final ReactiveStringRedisTemplate redisTemplate;
+
+    public AuthGlobalFilter() {
+        this(null);
+    }
+
+    @Autowired
+    public AuthGlobalFilter(@Nullable ReactiveStringRedisTemplate redisTemplate) {
+        this.redisTemplate = redisTemplate;
+    }
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-        ServerHttpRequest request = exchange.getRequest();
-        String path = request.getPath().value();
-        String method = request.getMethod().name();
+        long startNanos = System.nanoTime();
 
-        log.info("网关收到请求: {} {}", method, path);
+        // 第一步（含白名单与预检请求）：强制剥离一切外部伪造的内部身份头
+        ServerHttpRequest sanitizedRequest = exchange.getRequest().mutate()
+                .headers(httpHeaders -> {
+                    httpHeaders.remove(HEADER_USER_ID);
+                    httpHeaders.remove(HEADER_USERNAME);
+                    httpHeaders.remove(HEADER_ROLE);
+                })
+                .build();
+        ServerWebExchange sanitizedExchange = exchange.mutate().request(sanitizedRequest).build();
 
-        // 发送网关日志消息
-        sendGatewayLog(path, method, null);
+        HttpMethod httpMethod = sanitizedRequest.getMethod();
+        String method = httpMethod != null ? httpMethod.name() : "UNKNOWN";
+        String path = sanitizedRequest.getPath().value();
 
-        // 检查是否在白名单中
-        if (isWhiteList(path)) {
-            return chain.filter(exchange);
+        // CORS 预检请求直接放行
+        if (HttpMethod.OPTIONS.equals(httpMethod)) {
+            return chain.filter(sanitizedExchange)
+                    .doFinally(signal -> logRequest(method, path, null, sanitizedExchange, startNanos));
         }
 
-        // 从请求头中获取令牌
-        HttpHeaders headers = request.getHeaders();
-        String authHeader = headers.getFirst(HttpHeaders.AUTHORIZATION);
-
-        if (authHeader == null || !authHeader.startsWith("Bearer ")) {
-            log.warn("请求未授权: {} {}", method, path);
-            sendGatewayAlert("UNAUTHORIZED", "缺少有效的认证令牌: " + path);
-            return unauthorized(exchange);
+        // 精确白名单检查
+        if (isWhiteList(httpMethod, path)) {
+            return chain.filter(sanitizedExchange)
+                    .doFinally(signal -> logRequest(method, path, null, sanitizedExchange, startNanos));
         }
 
-        // 提取令牌
-        String token = authHeader.substring(7);
-
-        // 验证令牌
-        if (!JwtUtils.validateToken(token)) {
-            log.warn("令牌无效: {} {}", method, path);
-            sendGatewayAlert("INVALID_TOKEN", "无效的访问令牌: " + path);
-            return unauthorized(exchange);
+        // 提取 Bearer 令牌
+        String authHeader = sanitizedRequest.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
+        if (authHeader == null || !authHeader.startsWith(CommonConstant.TOKEN_PREFIX)) {
+            log.warn("event=GATEWAY_AUTH_REJECTED reason=MISSING_BEARER method={} path={} costMs={}",
+                    method, path, elapsedMs(startNanos));
+            return unauthorized(sanitizedExchange);
         }
 
-        // 令牌有效，将用户信息存储到请求头中
+        String token = authHeader.substring(CommonConstant.TOKEN_PREFIX.length()).trim();
+        if (token.isEmpty()) {
+            log.warn("event=GATEWAY_AUTH_REJECTED reason=EMPTY_BEARER method={} path={} costMs={}",
+                    method, path, elapsedMs(startNanos));
+            return unauthorized(sanitizedExchange);
+        }
+
+        // 单次 HMAC 验签并强校验 typ == "access"
+        final Claims claims;
         try {
-            Long userId = JwtUtils.getUserId(token);
-            String username = JwtUtils.getUsername(token);
-            String role = JwtUtils.getRole(token);
-
-            // 创建新的请求头
-            ServerHttpRequest.Builder requestBuilder = request.mutate();
-            requestBuilder.header("X-User-Id", userId.toString());
-            requestBuilder.header("X-Username", username);
-            if (role != null) {
-                requestBuilder.header("X-Role", role);
-            }
-
-            // 更新网关日志，添加用户ID
-            sendGatewayLog(path, method, userId.toString());
-
-            return chain.filter(exchange.mutate().request(requestBuilder.build()).build());
+            claims = JwtUtils.parseAccessToken(token);
         } catch (Exception e) {
-            log.error("处理令牌时出错", e);
-            sendGatewayAlert("TOKEN_ERROR", "处理访问令牌时出错: " + e.getMessage());
-            return unauthorized(exchange);
+            log.warn("event=GATEWAY_AUTH_REJECTED reason=INVALID_OR_NON_ACCESS_TOKEN method={} path={} costMs={}",
+                    method, path, elapsedMs(startNanos));
+            return unauthorized(sanitizedExchange);
         }
+
+        Long userId = claims.get(CommonConstant.TOKEN_CLAIM_USER_ID, Long.class);
+        if (userId == null) {
+            log.warn("event=GATEWAY_AUTH_REJECTED reason=MISSING_USER_ID method={} path={} costMs={}",
+                    method, path, elapsedMs(startNanos));
+            return unauthorized(sanitizedExchange);
+        }
+        String username = claims.get(CommonConstant.TOKEN_CLAIM_USERNAME, String.class);
+        String role = claims.get(CommonConstant.TOKEN_CLAIM_ROLE, String.class);
+        String jti = claims.get(CommonConstant.TOKEN_CLAIM_JTI, String.class);
+
+        // 非阻塞检查 Redis 登出黑名单
+        return isBlacklisted(jti, method, path, userId)
+                .flatMap(blacklisted -> {
+                    if (Boolean.TRUE.equals(blacklisted)) {
+                        log.warn("event=GATEWAY_AUTH_REJECTED reason=TOKEN_BLACKLISTED method={} path={} userId={} costMs={}",
+                                method, path, userId, elapsedMs(startNanos));
+                        return unauthorized(sanitizedExchange);
+                    }
+
+                    String userIdStr = userId.toString();
+                    ServerHttpRequest authenticatedRequest = sanitizedRequest.mutate()
+                            .headers(httpHeaders -> {
+                                httpHeaders.set(HEADER_USER_ID, userIdStr);
+                                if (username != null && !username.isBlank()) {
+                                    httpHeaders.set(HEADER_USERNAME, username);
+                                }
+                                if (role != null && !role.isBlank()) {
+                                    httpHeaders.set(HEADER_ROLE, role);
+                                }
+                            })
+                            .build();
+
+                    ServerWebExchange authenticatedExchange = sanitizedExchange.mutate()
+                            .request(authenticatedRequest)
+                            .build();
+                    authenticatedExchange.getAttributes().put(ATTR_AUTHENTICATED_USER_ID, userIdStr);
+
+                    return chain.filter(authenticatedExchange)
+                            .doFinally(signal -> logRequest(method, path, userIdStr, authenticatedExchange, startNanos));
+                });
     }
 
-    /**
-     * 发送网关日志消息
-     */
-    private void sendGatewayLog(String path, String method, String userId) {
-        Map<String, Object> message = new HashMap<>();
-        message.put("path", path);
-        message.put("method", method);
-        message.put("userId", userId);
-        message.put("timestamp", LocalDateTime.now().toString());
-        
-        try {
-            log.info("发送网关日志消息到 RabbitMQ");
-            rabbitMQUtil.send(RabbitMQConfig.GATEWAY_EXCHANGE, RabbitMQConfig.GATEWAY_LOG_ROUTING_KEY, message);
-        } catch (Exception e) {
-            log.warn("网关日志消息发送 RabbitMQ 失败，不影响当前请求: path={}, method={}, error={}",
-                    path, method, e.getMessage(), e);
+    private Mono<Boolean> isBlacklisted(@Nullable String jti, String method, String path, Long userId) {
+        if (redisTemplate == null || jti == null || jti.isBlank()) {
+            return Mono.just(false);
         }
+        String blacklistKey = CommonConstant.REDIS_AUTH_BLACKLIST_PREFIX + jti;
+        return Mono.defer(() -> redisTemplate.hasKey(blacklistKey))
+                .timeout(REDIS_CHECK_TIMEOUT)
+                .defaultIfEmpty(false)
+                .onErrorResume(ex -> {
+                    log.warn("event=GATEWAY_BLACKLIST_CHECK_DEGRADED method={} path={} userId={} reason={}",
+                            method, path, userId, ex.getClass().getSimpleName());
+                    return Mono.just(false);
+                });
     }
 
-    /**
-     * 发送网关告警消息
-     */
-    private void sendGatewayAlert(String alertType, String description) {
-        Map<String, Object> message = new HashMap<>();
-        message.put("alertType", alertType);
-        message.put("description", description);
-        message.put("timestamp", LocalDateTime.now().toString());
-        
-        try {
-            log.info("发送网关告警消息到 RabbitMQ");
-            rabbitMQUtil.send(RabbitMQConfig.GATEWAY_EXCHANGE, RabbitMQConfig.GATEWAY_ALERT_ROUTING_KEY, message);
-        } catch (Exception e) {
-            log.warn("网关告警消息发送 RabbitMQ 失败，不影响当前请求: alertType={}, error={}",
-                    alertType, e.getMessage(), e);
-        }
+    private boolean isWhiteList(@Nullable HttpMethod method, String path) {
+        return HttpMethod.POST.equals(method) && WHITE_LIST_POST_PATHS.contains(path);
+    }
+
+    private void logRequest(String method, String path, @Nullable String userId,
+                            ServerWebExchange exchange, long startNanos) {
+        var statusCode = exchange.getResponse().getStatusCode();
+        int status = statusCode != null ? statusCode.value() : 200;
+        log.info("event=GATEWAY_REQUEST method={} path={} userId={} status={} costMs={}",
+                method, path, userId != null ? userId : "anonymous", status, elapsedMs(startNanos));
+    }
+
+    private static long elapsedMs(long startNanos) {
+        return (System.nanoTime() - startNanos) / 1_000_000L;
     }
 
     @Override
     public int getOrder() {
-        // 过滤器执行顺序，数字越小优先级越高
         return -100;
     }
 
     /**
-     * 检查路径是否在白名单中
-     */
-    private boolean isWhiteList(String path) {
-        for (String whitePath : WHITE_LIST) {
-            if (whitePath.endsWith("**")) {
-                // 支持通配符匹配，如/api/users/**
-                String prefix = whitePath.substring(0, whitePath.length() - 2);
-                if (path.equals(prefix) || path.startsWith(prefix)) {
-                    return true;
-                }
-            } else {
-                // 精确匹配或前缀匹配
-                if (path.equals(whitePath) || path.startsWith(whitePath + "/")) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    /**
-     * 返回未授权响应
+     * 返回未授权响应（严格保留 Review M0 4 字段 JSON 契约与其他路径空响应体契约）
      */
     private Mono<Void> unauthorized(ServerWebExchange exchange) {
         ServerHttpResponse response = exchange.getResponse();
@@ -184,5 +207,4 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
         }
         return response.setComplete();
     }
-
 }

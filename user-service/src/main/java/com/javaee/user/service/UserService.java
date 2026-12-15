@@ -46,4 +46,11 @@ public interface UserService extends IService<User> {
      * @return 新的访问令牌
      */
     String refreshToken(String refreshToken);
+
+    /**
+     * 用户登出（吊销当前访问令牌并可选清理刷新令牌）
+     * @param authHeader Authorization 请求头
+     * @param refreshToken 刷新令牌（可选）
+     */
+    void logout(String authHeader, String refreshToken);
 }

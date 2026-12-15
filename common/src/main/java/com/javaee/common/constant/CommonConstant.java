@@ -60,5 +60,13 @@ public class CommonConstant {
     public static final String TOKEN_CLAIM_USER_ID = "userId";
     public static final String TOKEN_CLAIM_USERNAME = "username";
     public static final String TOKEN_CLAIM_ROLE = "role";
+    public static final String TOKEN_CLAIM_TYPE = "typ";
+    public static final String TOKEN_CLAIM_JTI = "jti";
+    public static final String TOKEN_TYPE_ACCESS = "access";
+    public static final String TOKEN_TYPE_REFRESH = "refresh";
+
+    // 认证 Redis 键前缀
+    public static final String REDIS_AUTH_REFRESH_PREFIX = "auth:refresh:";
+    public static final String REDIS_AUTH_BLACKLIST_PREFIX = "auth:blacklist:";
 }
 
