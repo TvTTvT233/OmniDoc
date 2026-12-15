@@ -27,8 +27,16 @@ class RuntimeTest(unittest.TestCase):
         response = io.BytesIO(json.dumps({'code':606,'message':'missing','data':None,'timestamp':123}).encode())
         response.status = 200
         opener = Mock(); opener.open.return_value = response
+        req = rt.urllib.request.Request(
+            'http://127.0.0.1:18080/api/users/login',
+            data=json.dumps({'username':'ci_readiness_x','password':'ci_readiness_x'}).encode('utf-8'),
+            headers={'Content-Type':'application/json'},
+            method='POST')
         with patch.object(rt.urllib.request,'build_opener',return_value=opener):
-            rt.wait_http('http://127.0.0.1/probe',1,validator=rt.gateway_response_ready)
+            rt.wait_http(req,1,validator=rt.gateway_response_ready)
+        sent = opener.open.call_args[0][0]
+        self.assertEqual(sent.get_method(), 'POST')
+        self.assertEqual(sent.full_url, 'http://127.0.0.1:18080/api/users/login')
 
     def test_generic_200_fails_and_emits_safe_last_status(self):
         response = io.BytesIO(b'{"code":500,"private":"secret-sentinel"}'); response.status = 200

@@ -246,8 +246,12 @@ def start():
         # OpenAPI is a real application endpoint; socket-open alone is not readiness.
         if service == 'gateway-service':
             probe_user = 'ci_readiness_' + secrets.token_hex(16)
-            wait_http('http://127.0.0.1:18080/api/users/lookup?username=' + probe_user,
-                      180, entry, validator=gateway_response_ready)
+            probe_req = urllib.request.Request(
+                'http://127.0.0.1:18080/api/users/login',
+                data=json.dumps({'username': probe_user, 'password': probe_user}).encode('utf-8'),
+                headers={'Content-Type': 'application/json'},
+                method='POST')
+            wait_http(probe_req, 180, entry, validator=gateway_response_ready)
         elif service == 'ai-service':
             wait_http('http://127.0.0.1:18083/api/ai/agent/tools', 180, entry, validator=tools_ready)
         else:
