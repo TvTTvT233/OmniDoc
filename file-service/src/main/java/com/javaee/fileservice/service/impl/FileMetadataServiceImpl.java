@@ -6,6 +6,7 @@ import com.javaee.fileservice.config.FileStorageConfig;
 import com.javaee.fileservice.entity.FileMetadata;
 import com.javaee.fileservice.mapper.FileMetadataMapper;
 import com.javaee.fileservice.service.FileMetadataService;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -18,6 +19,7 @@ import java.util.Map;
 /**
  * 文件元数据服务实现类
  */
+@Slf4j
 @Service
 public class FileMetadataServiceImpl implements FileMetadataService {
 
@@ -33,7 +35,7 @@ public class FileMetadataServiceImpl implements FileMetadataService {
             FileMetadata metadata = fileMetadataMapper.selectByFileId(fileId);
             return isCurrentBucketMetadata(metadata) ? metadata : null;
         } catch (Exception e) {
-            System.out.println("获取元数据失败");
+            log.warn("获取元数据失败");
             return null;
         }
     }
@@ -46,7 +48,8 @@ public class FileMetadataServiceImpl implements FileMetadataService {
             fileMetadata.setStatus("ACTIVE");
             fileMetadataMapper.insert(fileMetadata);
         } catch (Exception e) {
-            System.out.println("保存元数据失败");
+            log.error("保存元数据失败");
+            throw new IllegalStateException("保存文件元数据失败", e);
         }
     }
 
@@ -59,7 +62,7 @@ public class FileMetadataServiceImpl implements FileMetadataService {
             applyCurrentBucketFilter(wrapper);
             fileMetadataMapper.update(fileMetadata, wrapper);
         } catch (Exception e) {
-            System.out.println("更新元数据失败");
+            log.warn("更新元数据失败");
         }
     }
 
@@ -71,7 +74,7 @@ public class FileMetadataServiceImpl implements FileMetadataService {
             applyCurrentBucketFilter(wrapper);
             fileMetadataMapper.delete(wrapper);
         } catch (Exception e) {
-            System.out.println("删除元数据失败");
+            log.warn("删除元数据失败");
         }
     }
 
@@ -96,7 +99,7 @@ public class FileMetadataServiceImpl implements FileMetadataService {
             Page<FileMetadata> result = fileMetadataMapper.selectPage(pageObj, wrapper);
             return result.getRecords();
         } catch (Exception e) {
-            System.out.println("获取文件列表失败");
+            log.warn("获取文件列表失败");
             return new ArrayList<>();
         }
     }
@@ -117,7 +120,7 @@ public class FileMetadataServiceImpl implements FileMetadataService {
             Page<FileMetadata> result = fileMetadataMapper.selectPage(pageObj, wrapper);
             return result.getRecords();
         } catch (Exception e) {
-            System.out.println("搜索文件失败");
+            log.warn("搜索文件失败");
             return new ArrayList<>();
         }
     }
@@ -172,7 +175,7 @@ public class FileMetadataServiceImpl implements FileMetadataService {
             
             return structure;
         } catch (Exception e) {
-            System.out.println("获取目录结构失败");
+            log.warn("获取目录结构失败");
             // 返回空的目录结构
             Map<String, Object> structure = new HashMap<>();
             structure.put("directories", new ArrayList<>());

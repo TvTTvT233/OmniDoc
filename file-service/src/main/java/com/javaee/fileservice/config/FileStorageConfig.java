@@ -2,7 +2,9 @@ package com.javaee.fileservice.config;
 
 import com.javaee.common.utils.UserBucketUtils;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -67,6 +69,12 @@ public class FileStorageConfig {
             }
         }
         return Optional.empty();
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableScheduling
+    @ConditionalOnProperty(value = "file.chunk.cleanup.scheduling-enabled", havingValue = "true", matchIfMissing = true)
+    static class ChunkCleanupSchedulingConfig {
     }
 
 }

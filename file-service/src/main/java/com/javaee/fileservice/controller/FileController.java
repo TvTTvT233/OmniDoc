@@ -1,11 +1,9 @@
 package com.javaee.fileservice.controller;
 
 import com.javaee.common.model.Result;
-import com.javaee.fileservice.config.RabbitMQConfig;
 import com.javaee.fileservice.entity.FileMetadata;
 import com.javaee.fileservice.service.FileMetadataService;
 import com.javaee.fileservice.service.FileService;
-import com.javaee.fileservice.util.RabbitMQUtil;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -18,8 +16,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.time.LocalDateTime;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -38,9 +34,6 @@ public class FileController {
     @Autowired
     private FileMetadataService fileMetadataService;
 
-    @Autowired
-    private RabbitMQUtil rabbitMQUtil;
-
     /**
      * 单文件上传
      */
@@ -53,21 +46,6 @@ public class FileController {
         try {
             String fileId = fileService.upload(file);
             log.info("文件上传成功");
-            
-            Map<String, Object> message = new HashMap<>();
-            message.put("fileId", fileId);
-            message.put("fileName", file.getOriginalFilename());
-            message.put("fileSize", file.getSize());
-            message.put("userId", userId);
-            message.put("timestamp", LocalDateTime.now().toString());
-            
-            try {
-                log.info("发送文件上传消息到 RabbitMQ");
-                rabbitMQUtil.send(RabbitMQConfig.FILE_EXCHANGE, RabbitMQConfig.FILE_UPLOAD_ROUTING_KEY, message);
-            } catch (Exception mqException) {
-                log.warn("文件已保存，但上传事件发送 RabbitMQ 失败");
-            }
-            
             return Result.success(Map.of("fileId", fileId, "message", "文件上传成功"));
         } catch (Exception e) {
             log.error("文件上传失败");
@@ -140,19 +118,6 @@ public class FileController {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_OCTET_STREAM);
             headers.setContentDispositionFormData("attachment", "file_" + fileId);
-            
-            Map<String, Object> message = new HashMap<>();
-            message.put("fileId", fileId);
-            message.put("userId", userId);
-            message.put("timestamp", LocalDateTime.now().toString());
-            
-            try {
-                log.info("发送文件下载消息到 RabbitMQ");
-                rabbitMQUtil.send(RabbitMQConfig.FILE_EXCHANGE, RabbitMQConfig.FILE_DOWNLOAD_ROUTING_KEY, message);
-            } catch (Exception mqException) {
-                log.warn("文件下载成功，但下载事件发送 RabbitMQ 失败");
-            }
-            
             return ResponseEntity.ok()
                     .headers(headers)
                     .body(fileBytes);
@@ -227,19 +192,6 @@ public class FileController {
                                                       @RequestHeader(value = "X-User-Id", required = false) String userId) {
         try {
             fileService.delete(fileId);
-            
-            Map<String, Object> message = new HashMap<>();
-            message.put("fileId", fileId);
-            message.put("userId", userId);
-            message.put("timestamp", LocalDateTime.now().toString());
-            
-            try {
-                log.info("发送文件删除消息到 RabbitMQ");
-                rabbitMQUtil.send(RabbitMQConfig.FILE_EXCHANGE, RabbitMQConfig.FILE_DELETE_ROUTING_KEY, message);
-            } catch (Exception mqException) {
-                log.warn("文件删除成功，但删除事件发送 RabbitMQ 失败");
-            }
-            
             return ResponseEntity.ok(Map.of("message", "文件删除成功"));
         } catch (Exception e) {
             log.error("文件删除失败");
