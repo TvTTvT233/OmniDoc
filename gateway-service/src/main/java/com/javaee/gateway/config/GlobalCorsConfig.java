@@ -26,6 +26,7 @@ public class GlobalCorsConfig {
         CorsConfiguration corsConfig = new CorsConfiguration();
         // 允许的源
         corsConfig.addAllowedOrigin("http://localhost:5173");
+        corsConfig.addAllowedOrigin("http://127.0.0.1:5173");
         // 允许的请求头
         corsConfig.addAllowedHeader("*");
         // 允许的请求方法

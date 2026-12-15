@@ -537,8 +537,18 @@ const mockSkill = (name) => {
   handleAiTask()
 }
 
-const handleUserCommand = (cmd) => {
-  if (cmd === 'logout') { localStorage.clear(); router.push('/login'); }
+const handleUserCommand = async (cmd) => {
+  if (cmd === 'logout') {
+    const refreshToken = localStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN)
+    try {
+      await userApi.logout(refreshToken)
+    } catch {
+      // 后端吊销失败也不阻塞前端会话退出
+    } finally {
+      localStorage.clear()
+      router.push('/login')
+    }
+  }
 }
 
 const goToAIOps = () => {

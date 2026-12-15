@@ -18,5 +18,11 @@ export const userApi = {
         return request.get('/users/lookup', {
             params: { username }
         })
+    },
+
+    logout: (refreshToken) => {
+        return request.post('/users/logout', null, {
+            params: refreshToken ? { refreshToken } : undefined
+        })
     }
 }
